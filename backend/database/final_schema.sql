@@ -22,6 +22,10 @@
 -- Storage Buckets created:
 --   1. audio-recordings   - For audio file storage (optional)
 --   2. resumes            - For resume uploads
+--   3. avatars            - Public profile pictures
+--
+-- Run this on a project used ONLY by this app: it drops and recreates
+-- public.users and the on_auth_user_created trigger.
 --
 -- =========================================================
 
@@ -463,7 +467,7 @@ $$;
 
 -- Update updated_at timestamp
 CREATE OR REPLACE FUNCTION public.update_updated_at()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER SET search_path = public AS $$
 BEGIN
     NEW.updated_at = NOW();
     RETURN NEW;
@@ -472,7 +476,7 @@ $$ LANGUAGE plpgsql;
 
 -- Update skill progress after each attempt
 CREATE OR REPLACE FUNCTION public.update_skill_progress()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER SET search_path = public AS $$
 DECLARE
     skill_rec RECORD;
 BEGIN
@@ -527,7 +531,7 @@ $$ LANGUAGE plpgsql;
 
 -- Update question history after each attempt
 CREATE OR REPLACE FUNCTION public.update_question_history()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER SET search_path = public AS $$
 BEGIN
     IF NEW.user_id IS NULL OR NEW.question_id IS NULL THEN
         RETURN NEW;
@@ -556,7 +560,7 @@ $$ LANGUAGE plpgsql;
 
 -- Update user stats after each attempt
 CREATE OR REPLACE FUNCTION public.update_user_stats()
-RETURNS TRIGGER AS $$
+RETURNS TRIGGER SET search_path = public AS $$
 BEGIN
     IF NEW.user_id IS NULL THEN
         RETURN NEW;
@@ -607,6 +611,10 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER on_auth_user_created
     AFTER INSERT ON auth.users
     FOR EACH ROW EXECUTE FUNCTION public.handle_new_user();
+
+-- handle_new_user runs with elevated rights (SECURITY DEFINER); it should only
+-- ever fire from the trigger above, never be callable through the REST API.
+REVOKE EXECUTE ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
 
 -- Update timestamps
 CREATE TRIGGER update_users_updated_at
@@ -667,13 +675,12 @@ CREATE POLICY "Users can update own profile" ON public.users
 CREATE POLICY "Users can insert own profile" ON public.users
     FOR INSERT WITH CHECK (auth.uid() = id);
 
--- QUESTIONS policies (public read, authenticated write for custom)
+-- QUESTIONS policies: public read only.
+-- Writes go through the backend (service role), which restricts them to
+-- admins (ADMIN_EMAILS). No insert/update policy, so a logged-in user can't
+-- bypass that check by writing to the table directly with the anon key.
 CREATE POLICY "Anyone can read active questions" ON public.questions
     FOR SELECT USING (is_active = TRUE);
-CREATE POLICY "Authenticated users can add questions" ON public.questions
-    FOR INSERT WITH CHECK (auth.role() = 'authenticated');
-CREATE POLICY "Users can update own custom questions" ON public.questions
-    FOR UPDATE USING (uploaded_by = auth.uid() AND is_custom = TRUE);
 
 -- INTERVIEW SESSIONS policies
 CREATE POLICY "Users can view own sessions" ON public.interview_sessions
@@ -851,8 +858,123 @@ GROUP BY s.id, s.user_id, s.domain, s.job_title, s.status, s.total_questions,
 -- STEP 10: SEED DATA - Sample Questions
 -- =========================================================
 
--- Sample questions removed as per user request.
--- Functionality remains to upload custom questions.
+-- 25 starter questions across domains so a fresh project is usable.
+-- Admins can add more through the app (ADMIN_EMAILS).
+
+INSERT INTO public.questions (question, category, difficulty, domain, keywords, ideal_answer, time_limit_seconds) VALUES
+
+-- SOFTWARE ENGINEERING - BEHAVIORAL
+('Tell me about a time when you had to debug a complex issue under pressure.', 'behavioral', 'medium', 'software_engineering', 
+ ARRAY['debugging', 'pressure', 'problem-solving', 'systematic', 'root cause'],
+ 'Describe the situation clearly, explain your systematic approach to debugging, mention specific tools or techniques used, and highlight the successful resolution with lessons learned. Use the STAR method.', 120),
+
+('Describe a situation where you disagreed with a technical decision made by your team.', 'behavioral', 'medium', 'software_engineering',
+ ARRAY['disagreement', 'technical', 'communication', 'compromise', 'collaboration'],
+ 'Explain the context and the technical decision, articulate your perspective and concerns professionally, describe how you communicated your viewpoint, and share the outcome or compromise reached.', 120),
+
+('Tell me about a project where you had to learn a new technology quickly.', 'behavioral', 'easy', 'software_engineering',
+ ARRAY['learning', 'adaptability', 'new technology', 'self-directed', 'growth'],
+ 'Describe the technology and why it was needed, explain your learning approach and resources used, and demonstrate how you successfully applied the new knowledge.', 120),
+
+('Describe a time when you had to meet a tight deadline with limited resources.', 'behavioral', 'hard', 'software_engineering',
+ ARRAY['deadline', 'prioritization', 'resourcefulness', 'delivery', 'trade-offs'],
+ 'Set the context with specific constraints, explain your prioritization strategy, describe trade-offs made, and highlight the successful delivery with lessons learned.', 120),
+
+-- SOFTWARE ENGINEERING - TECHNICAL
+('How would you design a URL shortening service like bit.ly?', 'technical', 'hard', 'software_engineering',
+ ARRAY['system design', 'scalability', 'database', 'API', 'hashing', 'distributed systems'],
+ 'Discuss functional and non-functional requirements, API design, database schema, URL generation algorithm (base62 encoding), caching strategy (Redis), and horizontal scalability considerations.', 180),
+
+('Explain the difference between REST and GraphQL APIs.', 'technical', 'medium', 'software_engineering',
+ ARRAY['REST', 'GraphQL', 'API', 'over-fetching', 'under-fetching', 'flexibility'],
+ 'Compare request/response structure, data fetching flexibility (over/under-fetching), caching strategies, versioning approaches, and provide use cases where each excels.', 120),
+
+('What are microservices and when would you use them over a monolith?', 'technical', 'medium', 'software_engineering',
+ ARRAY['microservices', 'monolith', 'scalability', 'deployment', 'complexity', 'team structure'],
+ 'Define microservices architecture, compare with monolithic approach, discuss trade-offs (complexity vs. scalability), and provide scenarios favoring each approach.', 150),
+
+('How do you ensure code quality in your projects?', 'technical', 'medium', 'software_engineering',
+ ARRAY['code review', 'testing', 'CI/CD', 'linting', 'documentation', 'standards'],
+ 'Discuss code reviews, automated testing (unit, integration, e2e), CI/CD pipelines, linting/formatting, documentation practices, and team coding standards.', 120),
+
+-- MANAGEMENT
+('Tell me about a time you had to manage an underperforming team member.', 'behavioral', 'hard', 'management',
+ ARRAY['performance management', 'feedback', 'coaching', 'improvement plan', 'difficult conversations'],
+ 'Describe the situation and how you identified the issue, explain your approach to understanding root causes, detail the improvement plan created, and share the outcome with lessons learned.', 150),
+
+('How do you prioritize competing demands from multiple stakeholders?', 'behavioral', 'medium', 'management',
+ ARRAY['prioritization', 'stakeholder management', 'communication', 'decision-making', 'trade-offs'],
+ 'Explain your prioritization framework (impact, urgency, alignment), how you gather stakeholder input, communicate trade-offs transparently, and manage expectations.', 120),
+
+('Describe a time when you had to lead a team through a significant change.', 'behavioral', 'medium', 'management',
+ ARRAY['change management', 'leadership', 'communication', 'resistance', 'adoption'],
+ 'Set the context of the change, explain your communication strategy, how you addressed resistance or concerns, supported the team through transition, and measured success.', 150),
+
+('How do you build and maintain team culture?', 'behavioral', 'medium', 'management',
+ ARRAY['culture', 'team building', 'values', 'inclusion', 'engagement'],
+ 'Discuss defining team values, hiring for culture add, creating psychological safety, recognition practices, and regular team rituals or activities.', 120),
+
+-- FINANCE
+('Walk me through a DCF valuation model.', 'technical', 'hard', 'finance',
+ ARRAY['DCF', 'valuation', 'cash flow', 'discount rate', 'WACC', 'terminal value'],
+ 'Explain the process: forecast free cash flows (5-10 years), determine WACC as discount rate, calculate terminal value (perpetuity or exit multiple), discount all to present value, and discuss sensitivity analysis.', 180),
+
+('How would you analyze a companys creditworthiness?', 'technical', 'medium', 'finance',
+ ARRAY['credit analysis', 'financial ratios', 'cash flow', 'risk assessment', 'debt capacity'],
+ 'Discuss key ratios (leverage, coverage, liquidity), cash flow analysis, industry comparison, qualitative factors (management, business model), and rating agency frameworks.', 150),
+
+('Tell me about a time you identified a financial risk that others missed.', 'behavioral', 'medium', 'finance',
+ ARRAY['risk identification', 'analysis', 'attention to detail', 'communication', 'impact'],
+ 'Describe the situation and your analysis process, explain how you identified the overlooked risk, how you communicated it to stakeholders, and the ultimate outcome.', 120),
+
+-- TEACHING
+('How do you differentiate instruction for students with varying abilities?', 'behavioral', 'medium', 'teaching',
+ ARRAY['differentiation', 'inclusion', 'assessment', 'individualized learning', 'scaffolding'],
+ 'Explain your approach to understanding student needs through assessment, strategies for differentiation (content, process, product), and how you measure success for all learners.', 120),
+
+('Describe a lesson that didnt go as planned and what you learned.', 'behavioral', 'easy', 'teaching',
+ ARRAY['reflection', 'adaptability', 'learning', 'improvement', 'flexibility'],
+ 'Describe the lesson and what went wrong, how you adapted in the moment, what you reflected on afterward, and specific changes made for future lessons.', 120),
+
+('How do you incorporate technology into your teaching?', 'behavioral', 'easy', 'teaching',
+ ARRAY['technology', 'engagement', 'tools', 'digital literacy', 'accessibility'],
+ 'Describe specific tools you use (LMS, interactive tools, assessment platforms), how they enhance learning outcomes, and how you ensure equitable access for all students.', 120),
+
+-- SALES
+('Tell me about your most challenging sale and how you closed it.', 'behavioral', 'medium', 'sales',
+ ARRAY['persistence', 'objection handling', 'relationship building', 'closing', 'complex sale'],
+ 'Describe the challenges (objections, competition, long cycle), your strategy for building relationships and handling objections, and the ultimate successful close.', 120),
+
+('How do you handle rejection in sales?', 'behavioral', 'easy', 'sales',
+ ARRAY['resilience', 'learning', 'mindset', 'improvement', 'persistence'],
+ 'Explain your mindset toward rejection, how you process and learn from it, specific techniques for staying motivated, and how rejection has made you better.', 90),
+
+('Walk me through your sales process from prospecting to close.', 'technical', 'medium', 'sales',
+ ARRAY['prospecting', 'qualification', 'discovery', 'presentation', 'negotiation', 'closing'],
+ 'Detail each stage: prospecting and lead generation, qualification criteria, discovery process, solution presentation, handling objections, negotiation, and closing techniques.', 150),
+
+-- GENERAL/SITUATIONAL
+('Tell me about yourself.', 'general', 'easy', 'general',
+ ARRAY['introduction', 'background', 'experience', 'goals', 'fit'],
+ 'Provide a concise professional summary: current role/situation, relevant experience highlights, key achievements, and why youre excited about this opportunity. Keep it under 2 minutes.', 90),
+
+('Why are you interested in this role?', 'general', 'easy', 'general',
+ ARRAY['motivation', 'research', 'alignment', 'enthusiasm', 'career goals'],
+ 'Demonstrate research about the company and role, align your skills and experience with requirements, express genuine enthusiasm, and connect to your career goals.', 90),
+
+('What is your greatest weakness?', 'behavioral', 'easy', 'general',
+ ARRAY['self-awareness', 'improvement', 'honesty', 'growth mindset'],
+ 'Share a genuine weakness (not a disguised strength), explain your awareness of it, specific steps youre taking to improve, and progress made.', 90),
+
+('Where do you see yourself in 5 years?', 'general', 'easy', 'general',
+ ARRAY['career goals', 'ambition', 'planning', 'growth', 'alignment'],
+ 'Share realistic career aspirations that align with the company trajectory, demonstrate ambition balanced with commitment, and show thoughtfulness about your growth.', 90),
+
+('Describe a situation where you had to work with a difficult colleague.', 'situational', 'medium', 'general',
+ ARRAY['conflict resolution', 'communication', 'empathy', 'professionalism', 'collaboration'],
+ 'Describe the situation objectively, explain your approach to understanding their perspective, specific actions taken to improve the relationship, and the positive outcome.', 120)
+
+ON CONFLICT DO NOTHING;
 
 -- =========================================================
 -- DONE! Database schema is ready.
@@ -909,7 +1031,8 @@ VALUES (
     'audio-recordings',
     false,  -- Private bucket
     52428800,  -- 50 MB limit
-    ARRAY['audio/wav', 'audio/mpeg', 'audio/mp3', 'audio/webm', 'audio/ogg']
+    -- Any audio type: browsers send e.g. 'audio/webm;codecs=opus' (Chrome) or 'audio/mp4' (Safari)
+    ARRAY['audio/*']
 )
 ON CONFLICT (id) DO UPDATE SET
     file_size_limit = EXCLUDED.file_size_limit,
