@@ -200,8 +200,9 @@ async def get_skill_progress(
         
         # Calculate overall improvement
         if skills:
-            avg_current = sum(s.get("current_score", 0) for s in skills) / len(skills)
-            avg_previous = sum(s.get("previous_score", 0) for s in skills) / len(skills)
+            # skill_progress stores averages as current_avg / previous_avg
+            avg_current = sum(float(s.get("current_avg") or 0) for s in skills) / len(skills)
+            avg_previous = sum(float(s.get("previous_avg") or 0) for s in skills) / len(skills)
             overall_trend = "improving" if avg_current > avg_previous else "stable" if avg_current == avg_previous else "declining"
         else:
             avg_current = 0
@@ -277,7 +278,7 @@ async def get_skill_history(
         
         return {
             "skill_name": skill_name,
-            "current_score": skill.get("current_score", 0),
+            "current_score": skill.get("current_avg", 0),
             "best_score": skill.get("best_score", 0),
             "trend": skill.get("trend", "stable"),
             "trend_percentage": skill.get("trend_percentage", 0),
@@ -470,7 +471,7 @@ async def get_dashboard_data(
     skill_summary = [
         {
             "name": s.get("skill_name", ""),
-            "score": s.get("current_score", 0),
+            "score": s.get("current_avg", 0),
             "trend": s.get("trend", "stable"),
             "trend_value": s.get("trend_percentage", 0)
         }

@@ -239,6 +239,27 @@ class TestAttemptsEndpoint:
         assert len(data["attempts"]) <= 5
 
 
+class TestSkillProgress:
+    """Tests for /api/v1/history/skills/progress."""
+
+    def test_reads_skill_averages_from_schema_columns(self, auth_client):
+        """skill_progress stores current_avg/previous_avg (not current_score)."""
+        rows = [
+            {"skill_name": "content", "current_avg": 80, "previous_avg": 70},
+            {"skill_name": "delivery", "current_avg": 60, "previous_avg": 50},
+        ]
+        fake = MagicMock()
+        fake.table.return_value.select.return_value.eq.return_value.execute.return_value = MagicMock(data=rows)
+        with patch("app.models.supabase_client.get_supabase", return_value=fake):
+            response = auth_client.get("/api/v1/history/skills/progress")
+
+        assert response.status_code == 200
+        summary = response.json()["summary"]
+        assert summary["average_current_score"] == 70.0
+        assert summary["average_previous_score"] == 60.0
+        assert summary["overall_trend"] == "improving"
+
+
 # ===========================================
 # Error Handling Tests
 # ===========================================
