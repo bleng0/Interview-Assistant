@@ -3,7 +3,7 @@
  * Modern UI with Shadcn components and Lucide icons
  */
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import AuthForms from "./components/AuthForms";
 import Dashboard from "./components/Dashboard";
@@ -1624,8 +1624,32 @@ function AppContent() {
     setPhase("record");
   };
 
-  const handleSkipQuestion = async () => {
-    const currentQ = questions[currentQuestionIndex];
+  // Question navigation lock: rapid clicks on Skip/Next/Previous used to start
+  // overlapping navigations (and duplicate skip requests) that finished out of
+  // order and moved the session backwards. One navigation at a time.
+  const navLockRef = useRef(false);
+  const [isNavigating, setIsNavigating] = useState(false);
+  const NAV_COOLDOWN_MS = 400;
+
+  const runNavigation = async (action: () => void | Promise<void>) => {
+    if (navLockRef.current) return;
+    navLockRef.current = true;
+    setIsNavigating(true);
+    try {
+      await action();
+    } finally {
+      setTimeout(() => {
+        navLockRef.current = false;
+        setIsNavigating(false);
+      }, NAV_COOLDOWN_MS);
+    }
+  };
+
+  const handleSkipQuestion = () => runNavigation(skipCurrentQuestion);
+
+  const skipCurrentQuestion = async () => {
+    const skippedIndex = currentQuestionIndex;
+    const currentQ = questions[skippedIndex];
 
     const skipPromise = (async () => {
       // Call skip API if we have a session
@@ -1636,7 +1660,7 @@ function AppContent() {
           body: JSON.stringify({
             user_id: user.id,
             question_id: currentQ.id,
-            question_order: currentQuestionIndex + 1,
+            question_order: skippedIndex + 1,
             question_text: currentQ.question,
             domain: currentQ.domain || "general",
             difficulty: currentQ.difficulty || "medium",
@@ -1644,11 +1668,14 @@ function AppContent() {
         });
       }
 
-      if (currentQuestionIndex < questions.length - 1) {
+      if (skippedIndex < questions.length - 1) {
         setSkippedQuestions((prev) =>
-          Array.from(new Set([...prev, currentQuestionIndex])),
+          Array.from(new Set([...prev, skippedIndex])),
         );
-        setCurrentQuestionIndex(currentQuestionIndex + 1);
+        // Only advance if nothing else moved the session meanwhile
+        setCurrentQuestionIndex((prev) =>
+          prev === skippedIndex ? skippedIndex + 1 : prev,
+        );
         setAnswerFeedback(null);
         setPhase("questions");
       } else {
@@ -1707,7 +1734,9 @@ function AppContent() {
     setPhase("feedback");
   };
 
-  const handleNextQuestion = () => {
+  const handleNextQuestion = () => runNavigation(goToNextQuestion);
+
+  const goToNextQuestion = () => {
     if (currentQuestionIndex < questions.length - 1) {
       const nextIndex = currentQuestionIndex + 1;
       setCurrentQuestionIndex(nextIndex);
@@ -2575,6 +2604,7 @@ function AppContent() {
                         size="lg"
                         variant="outline"
                         onClick={handleSkipQuestion}
+                        disabled={isNavigating}
                         className="px-6 py-5 border-2 border-primary-500/50 hover:border-primary-500 dark:border-primary-500/40 dark:hover:border-primary-500/60 text-primary-500 dark:text-primary-400"
                       >
                         Skip Question
@@ -2796,7 +2826,7 @@ function AppContent() {
                     }
                     onPreviousQuestion={
                       currentQuestionIndex > 0
-                        ? () => {
+                        ? () => runNavigation(() => {
                             setCurrentQuestionIndex(currentQuestionIndex - 1);
                             const prevFeedbacks =
                               questionFeedbacks[currentQuestionIndex - 1];
@@ -2808,7 +2838,7 @@ function AppContent() {
                               setAnswerFeedback(null);
                               setPhase("questions");
                             }
-                          }
+                          })
                         : undefined
                     }
                     onViewSummary={() => setView("summary")}
