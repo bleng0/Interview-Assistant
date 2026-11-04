@@ -131,6 +131,11 @@ function Recorder({
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  // Whether we *want* recognition running. Read inside recognition callbacks,
+  // which are created once per recording and would otherwise see stale state.
+  const isRecordingRef = useRef(false);
+  // Set when recognition hits an error that retrying can't fix.
+  const recognitionFatalRef = useRef(false);
 
   // Check for speech recognition support
   useEffect(() => {
@@ -145,6 +150,7 @@ function Recorder({
   useEffect(() => {
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
+      isRecordingRef.current = false;
       if (recognitionRef.current) recognitionRef.current.abort();
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
@@ -184,25 +190,50 @@ function Recorder({
     };
 
     recognition.onerror = (event) => {
-      console.error("[Speech Recognition Error]", event.error);
-      if (event.error === "no-speech") {
+      // "no-speech" (silence) and "aborted" (we stopped it) are normal;
+      // onend restarts recognition while we're still recording.
+      if (event.error === "no-speech" || event.error === "aborted") {
         return;
       }
-      setError(`Speech recognition error: ${event.error}`);
+      console.error("[Speech Recognition Error]", event.error);
+
+      const fatalMessages: Record<string, string> = {
+        "not-allowed":
+          "Microphone access for live transcription was blocked. Allow the microphone for this site, or switch to text input.",
+        "service-not-allowed":
+          "This browser doesn't allow speech recognition here. Use Chrome or Edge, or switch to text input.",
+        "audio-capture":
+          "No microphone was found for live transcription. Check your microphone, or switch to text input.",
+        network:
+          "Live transcription needs an internet connection to the browser's speech service (and doesn't work in Brave). Use Chrome or Edge, or switch to text input.",
+        "language-not-supported":
+          "Live transcription doesn't support this language setting. Switch to text input.",
+      };
+      const message = fatalMessages[event.error];
+      if (message) {
+        recognitionFatalRef.current = true;
+        setError(message);
+      } else {
+        setError(`Speech recognition error: ${event.error}`);
+      }
     };
 
     recognition.onend = () => {
-      if (recordingState === "recording" && recognitionRef.current) {
+      // Chrome ends recognition after a few seconds of silence (and roughly
+      // every minute anyway). Keep it running for the whole recording.
+      if (!isRecordingRef.current || recognitionFatalRef.current) return;
+      setTimeout(() => {
+        if (!isRecordingRef.current || recognitionFatalRef.current) return;
         try {
-          recognitionRef.current.start();
+          recognition.start();
         } catch {
-          // Ignore
+          // Already started; nothing to do
         }
-      }
+      }, 250);
     };
 
     return recognition;
-  }, [recordingState]);
+  }, []);
 
   // Start recording
   const startRecording = async () => {
@@ -256,7 +287,13 @@ function Recorder({
         const recognition = initSpeechRecognition();
         if (recognition) {
           recognitionRef.current = recognition;
-          recognition.start();
+          isRecordingRef.current = true;
+          recognitionFatalRef.current = false;
+          try {
+            recognition.start();
+          } catch (err) {
+            console.error("[Speech Recognition] Failed to start:", err);
+          }
         }
       }
 
@@ -299,6 +336,7 @@ function Recorder({
   // Stop recording
   const stopRecording = () => {
     if (recordingState === "recording") {
+      isRecordingRef.current = false;
       if (recognitionRef.current) {
         recognitionRef.current.stop();
       }
@@ -321,6 +359,7 @@ function Recorder({
 
   // Re-record
   const resetRecording = () => {
+    isRecordingRef.current = false;
     if (audioURL) {
       URL.revokeObjectURL(audioURL);
     }
