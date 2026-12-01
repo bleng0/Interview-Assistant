@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import EvaluationWebChart from "../components/EvaluationWebChart";
 import EightPuzzleGame from "../components/aptitude/EightPuzzleGame";
+import TowerOfHanoiGame from "../components/aptitude/TowerOfHanoiGame";
 
 declare global {
   interface Window {
@@ -47,6 +48,9 @@ export const TestHarness: React.FC = () => {
       )}
       {harness === "eight-puzzle" && (
         <EightPuzzleGame seed={seed} difficulty={difficulty} onComplete={reportResult} harnessMode />
+      )}
+      {harness === "tower-of-hanoi" && (
+        <TowerOfHanoiGame seed={seed} difficulty={difficulty} onComplete={reportResult} harnessMode />
       )}
       <output data-testid="harness-result" className="sr-only">
         {lastResult ? JSON.stringify(lastResult) : ""}
