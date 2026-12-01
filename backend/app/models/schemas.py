@@ -53,6 +53,23 @@ class VideoMetricsPayload(BaseModel):
     visual_confidence: float = Field(default=70.0, ge=0, le=100)
 
 
+class PuzzleTelemetryPayload(BaseModel):
+    """Client-side telemetry from an interactive aptitude puzzle."""
+    puzzle_type: str
+    seed: int = 42
+    difficulty: str = "medium"
+    solved: bool = False
+    completion_ratio: float = Field(default=0.0, ge=0, le=1)
+    moves_taken: int = Field(default=0, ge=0)
+    optimal_moves: int = Field(default=1, ge=1)
+    duration_seconds: float = Field(default=0.0, ge=0)
+    first_move_latency_ms: float = Field(default=0.0, ge=0)
+    rule_violations: int = Field(default=0, ge=0)
+    state_revisits: int = Field(default=0, ge=0)
+    resets_used: int = Field(default=0, ge=0)
+    move_log: List[str] = Field(default_factory=list)
+
+
 class MLScores(BaseModel):
     """Model representing ML-calculated scores for an answer (0-100 scale) - 6 Score System + 26 Sub-Criteria."""
     content: float = Field(..., ge=0, le=100, description="Content relevance score (0-100)", example=75.5)
@@ -133,6 +150,7 @@ class AudioFeedbackResponse(BaseModel):
     feedback: Dict[str, Any] = Field(..., description="LLM-generated feedback with tips")
     keywords_found: List[str] = Field(default=[], description="Keywords from ideal answer found in transcript")
     keywords_missing: List[str] = Field(default=[], description="Keywords from ideal answer missing from transcript")
+    puzzle_metrics: Optional[Dict[str, Any]] = Field(default=None, description="Interactive aptitude puzzle telemetry")
 
 
 # ===========================================

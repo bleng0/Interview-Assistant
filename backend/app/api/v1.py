@@ -414,9 +414,12 @@ async def get_random_questions(
         for q in all_selected
     ]
     
+    from app.services.intelligent_question_engine import ensure_minimum_aptitude_questions
+    all_selected = ensure_minimum_aptitude_questions(all_selected, total_target=len(all_selected) or 5)
+
     return {
-        "questions": questions,
-        "total": len(questions),
+        "questions": all_selected,
+        "total": len(all_selected),
         "domain": domain_name,
         "behavioral_count": len(selected_behavioral),
         "technical_count": len(selected_technical)
@@ -2054,3 +2057,112 @@ async def upload_questions_bulk(
             status_code=400,
             detail=f"Failed to parse file: {str(e)}"
         )
+
+
+class SubmitAptitudeRequest(BaseModel):
+    """Request body for submitting an interactive aptitude puzzle attempt."""
+    question_id: int
+    question_text: str = ""
+    user_id: str
+    session_id: str
+    question_order: int = 1
+    domain: str = "general"
+    difficulty: str = "medium"
+    time_limit_seconds: int = 180
+    telemetry: dict
+
+
+@router.post("/submit_aptitude", response_model=AudioFeedbackResponse)
+async def submit_aptitude(
+    submission: SubmitAptitudeRequest,
+    user: dict = Depends(require_auth),
+):
+    """Score and persist an interactive aptitude puzzle attempt."""
+    submission.user_id = ensure_same_user(submission.user_id, user)
+
+    from app.services.supabase_db import get_session_by_id, create_attempt
+    from app.services.ml_engine import score_aptitude_attempt
+
+    session = await get_session_by_id(submission.session_id)
+    if not session or session.get("user_id") != submission.user_id:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    scored = score_aptitude_attempt(
+        telemetry=submission.telemetry,
+        time_limit_seconds=submission.time_limit_seconds,
+    )
+
+    ptype = str(submission.telemetry.get("puzzle_type", "aptitude")).upper()
+    moves_taken = int(submission.telemetry.get("moves_taken", 0))
+    optimal_moves = int(submission.telemetry.get("optimal_moves", 1))
+    duration_s = float(submission.telemetry.get("duration_seconds", 0.0))
+    solved = bool(submission.telemetry.get("solved", False))
+    move_log = submission.telemetry.get("move_log") or []
+    tape = " -> ".join(str(m) for m in move_log[:12])
+    transcript = (
+        f"[{ptype}] {'Solved' if solved else 'Attempted'} in {moves_taken} moves "
+        f"(par {optimal_moves}) in {duration_s:.1f}s"
+        + (f" | Moves: {tape}" if tape else "")
+    )
+
+    scores_to_save = {
+        "content": scored["content"],
+        "delivery": scored["delivery"],
+        "communication": scored["communication"],
+        "voice": scored["voice"],
+        "confidence": scored["confidence"],
+        "structure": scored["structure"],
+        "final": scored["final"],
+        "wpm": 0.0,
+        "filler_count": 0,
+        "grammar_errors": scored["grammar_errors"],
+        "relevance": scored["relevance"],
+        "sub_scores": scored["sub_scores"],
+        "puzzle_metrics": submission.telemetry,
+    }
+
+    attempt_id = 0
+    try:
+        saved = await create_attempt(
+            user_id=submission.user_id,
+            session_id=submission.session_id,
+            question_id=submission.question_id,
+            question_order=submission.question_order,
+            transcript=transcript,
+            duration_seconds=duration_s,
+            scores=scores_to_save,
+            question_text=submission.question_text or f"Interactive Aptitude: {ptype}",
+            ideal_answer="Solve with optimal moves and zero rule violations.",
+            llm_feedback=scored["feedback"],
+            domain=submission.domain,
+            difficulty=submission.difficulty,
+        )
+        attempt_id = saved.get("id", 0)
+    except Exception as e:
+        logger.error(f"Could not save aptitude attempt to Supabase: {e}")
+
+    return AudioFeedbackResponse(
+        attempt_id=attempt_id,
+        question_id=submission.question_id,
+        question_text=submission.question_text or f"Interactive Aptitude: {ptype}",
+        transcript=transcript,
+        duration_seconds=duration_s,
+        scores=MLScores(
+            content=scored["content"],
+            delivery=scored["delivery"],
+            communication=scored["communication"],
+            voice=scored["voice"],
+            confidence=scored["confidence"],
+            structure=scored["structure"],
+            final=scored["final"],
+            wpm=0.0,
+            filler_count=0,
+            grammar_errors=scored["grammar_errors"],
+            relevance=scored["relevance"],
+            sub_scores=scored["sub_scores"],
+        ),
+        feedback=scored["feedback"],
+        keywords_found=[],
+        keywords_missing=[],
+        puzzle_metrics=submission.telemetry,
+    )

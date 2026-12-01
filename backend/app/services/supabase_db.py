@@ -298,11 +298,14 @@ async def create_attempt(
         logger.error(f"Failed to get Supabase client: {e}")
         return {"id": 0, "error": str(e)}
     
+    # Coerce virtual negative question IDs (e.g. -101) to None to satisfy attempts_question_id_fkey
+    safe_question_id = question_id if (question_id is not None and question_id > 0) else None
+
     # Prepare data
     data = {
         "user_id": user_id,
         "session_id": session_id,
-        "question_id": question_id,
+        "question_id": safe_question_id,
         "question_order": question_order,
         "question_text": question_text or "No question text provided",
         "ideal_answer": ideal_answer or "",

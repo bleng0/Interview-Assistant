@@ -538,6 +538,8 @@ async def select_questions_intelligently(
         category_dist[q.category] += 1
         difficulty_dist[q.difficulty] += 1
     
+    selected = ensure_minimum_aptitude_questions(selected, total_target=num_questions)
+
     result = SelectionResult(
         questions=selected,
         total_time_seconds=total_time,
@@ -574,6 +576,7 @@ def _balance_categories(
         "technical": 0.25,
         "situational": 0.20,
         "management": 0.15,
+        "aptitude": 0.20,
     }
     
     # Calculate max per category
@@ -770,3 +773,142 @@ def calculate_improvement_delta(
         deltas[key] = round(new_avg - old_avg, 2)
     
     return deltas
+
+
+_VIRTUAL_APTITUDE_POOL: List[Dict[str, Any]] = [
+    {
+        "id": -101,
+        "question": "Interactive Spatial Search (8-Puzzle): Slide the numbered tiles into the Goal State in as few moves as possible.",
+        "ideal_answer": "Solve the 8-puzzle using minimal state-space transitions.",
+        "category": "aptitude",
+        "domain": "general",
+        "difficulty": "medium",
+        "keywords": ["puzzle:eight_puzzle", "spatial", "planning"],
+        "question_type": "aptitude",
+        "puzzle_type": "eight_puzzle",
+        "time_limit_seconds": 180,
+    },
+    {
+        "id": -102,
+        "question": "Interactive Constraint Planning (Tower of Hanoi): Transfer all disks to the target peg configuration without placing a larger disk on a smaller one.",
+        "ideal_answer": "Transfer disks recursively in optimal moves.",
+        "category": "aptitude",
+        "domain": "general",
+        "difficulty": "medium",
+        "keywords": ["puzzle:tower_of_hanoi", "recursive", "planning"],
+        "question_type": "aptitude",
+        "puzzle_type": "tower_of_hanoi",
+        "time_limit_seconds": 180,
+    },
+    {
+        "id": -103,
+        "question": "Interactive Deductive Logic (Geo-Sudoku): Fill the 4x4 grid so every row, column, and 2x2 box contains each geometric symbol once.",
+        "ideal_answer": "Deduce unique symbol placements without rule conflicts.",
+        "category": "aptitude",
+        "domain": "general",
+        "difficulty": "medium",
+        "keywords": ["puzzle:geo_sudoku", "deduction", "logic"],
+        "question_type": "aptitude",
+        "puzzle_type": "geo_sudoku",
+        "time_limit_seconds": 180,
+    },
+    {
+        "id": -104,
+        "question": "Interactive Network Pathfinding (Pipe Connect): Rotate conduit tiles to route flow from Source to Goal.",
+        "ideal_answer": "Connect Source to Sink with minimal rotations.",
+        "category": "aptitude",
+        "domain": "general",
+        "difficulty": "medium",
+        "keywords": ["puzzle:pipe_connect", "rotation", "pathfinding"],
+        "question_type": "aptitude",
+        "puzzle_type": "pipe_connect",
+        "time_limit_seconds": 180,
+    },
+    {
+        "id": -105,
+        "question": "Interactive Working Memory (Pattern Matrix): Memorize and recall the 3 progressive spatial sequences in exact order.",
+        "ideal_answer": "Recall all 3 spatial sequences accurately.",
+        "category": "aptitude",
+        "domain": "general",
+        "difficulty": "medium",
+        "keywords": ["puzzle:pattern_memory", "memory", "sequence"],
+        "question_type": "aptitude",
+        "puzzle_type": "pattern_memory",
+        "time_limit_seconds": 180,
+    },
+]
+
+
+def _extract_puzzle_type(q: Dict[str, Any]) -> Optional[str]:
+    if q.get("puzzle_type"):
+        return str(q["puzzle_type"])
+    for kw in q.get("keywords") or []:
+        if isinstance(kw, str) and kw.startswith("puzzle:"):
+            return kw.split("puzzle:", 1)[1].strip()
+    return None
+
+
+def ensure_minimum_aptitude_questions(
+    questions: List[Any],
+    total_target: int,
+    difficulty: str = "medium",
+) -> List[Any]:
+    """Guarantee at least max(1, round(total_target * 0.20)) interactive aptitude puzzles."""
+    target_apt = max(1, round(max(1, total_target) * 0.20))
+    is_qs = bool(questions and isinstance(questions[0], QuestionScore))
+
+    def _get_cat(item: Any) -> str:
+        return item.category if isinstance(item, QuestionScore) else str(item.get("category", ""))
+
+    def _to_item(d: Dict[str, Any]) -> Any:
+        if not is_qs:
+            return d
+        return QuestionScore(
+            question_id=d["id"],
+            question_text=d["question"],
+            category="aptitude",
+            domain=d.get("domain", "general"),
+            difficulty=d.get("difficulty", difficulty),
+            keywords=d.get("keywords", []),
+            ideal_answer=d.get("ideal_answer", ""),
+            time_limit_seconds=d.get("time_limit_seconds", 180),
+            total_score=95.0,
+            selection_reasons=["Guaranteed interactive aptitude puzzle"],
+        )
+
+    out = list(questions)
+    if not is_qs:
+        for i, q in enumerate(out):
+            qd = dict(q)
+            if qd.get("category") == "aptitude" or _extract_puzzle_type(qd):
+                qd["category"] = "aptitude"
+                qd["question_type"] = "aptitude"
+                qd["puzzle_type"] = _extract_puzzle_type(qd) or "eight_puzzle"
+                qd["puzzle_seed"] = qd.get("puzzle_seed") or random.randint(100, 999999)
+            else:
+                qd.setdefault("question_type", "verbal")
+            out[i] = qd
+
+    current_apt = [q for q in out if _get_cat(q) == "aptitude"]
+    needed = max(0, target_apt - len(current_apt))
+    if needed > 0:
+        pool = [dict(v) for v in _VIRTUAL_APTITUDE_POOL]
+        random.shuffle(pool)
+        for i in range(needed):
+            vp = dict(pool[i % len(pool)])
+            vp["difficulty"] = difficulty
+            vp["puzzle_seed"] = random.randint(100, 999999)
+            item = _to_item(vp)
+            if len(out) >= total_target and total_target > 0:
+                replace_idx = next(
+                    (idx for idx in range(len(out) - 1, -1, -1) if _get_cat(out[idx]) != "aptitude"),
+                    None,
+                )
+                if replace_idx is not None:
+                    out[replace_idx] = item
+                else:
+                    out.append(item)
+            else:
+                out.append(item)
+
+    return out

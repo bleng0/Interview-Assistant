@@ -2519,3 +2519,97 @@ def backfill_sub_scores_from_attempt(attempt: Dict) -> Dict[str, float]:
         "action_specificity": struct,
         "result_quantification": struct,
     }
+
+
+def score_aptitude_attempt(telemetry: Dict, time_limit_seconds: int = 180) -> Dict:
+    """Deterministically score an interactive aptitude puzzle attempt with zero-move guards."""
+    solved = bool(telemetry.get("solved", False))
+    completion_ratio = max(0.0, min(1.0, float(telemetry.get("completion_ratio", 1.0 if solved else 0.0))))
+    moves_taken = max(0, int(telemetry.get("moves_taken", 0)))
+    optimal_moves = max(1, int(telemetry.get("optimal_moves", 1)))
+    duration_seconds = max(0.5, float(telemetry.get("duration_seconds", 1.0)))
+    first_move_ms = max(0.0, float(telemetry.get("first_move_latency_ms", 2000.0)))
+    rule_violations = max(0, int(telemetry.get("rule_violations", 0)))
+    state_revisits = max(0, int(telemetry.get("state_revisits", 0)))
+    resets_used = max(0, int(telemetry.get("resets_used", 0)))
+
+    if moves_taken == 0:
+        move_optimality = 0.0
+    else:
+        eff_moves = max(moves_taken, optimal_moves) if solved else max(moves_taken, optimal_moves)
+        move_optimality = _clamp_sub((optimal_moves / eff_moves) * 100.0 * completion_ratio)
+
+    # Optimal deliberation: 1.5s - 12s first move + remaining time margin
+    if moves_taken == 0:
+        planning_latency = 0.0
+        first_move_deliberation = 0.0
+    else:
+        first_sec = first_move_ms / 1000.0
+        if 1.5 <= first_sec <= 12.0:
+            first_move_deliberation = 95.0
+        elif first_sec < 1.5:
+            first_move_deliberation = 78.0
+        else:
+            first_move_deliberation = _clamp_sub(95.0 - (first_sec - 12.0) * 2.5)
+        time_margin = _clamp_sub((1.0 - min(1.0, duration_seconds / max(1.0, float(time_limit_seconds)))) * 100.0)
+        planning_latency = _clamp_sub(0.65 * first_move_deliberation + 0.35 * max(40.0, time_margin))
+
+    rule_accuracy = _clamp_sub(100.0 - rule_violations * 12.0)
+    backtrack_control = _clamp_sub(100.0 - state_revisits * 8.0 - resets_used * 15.0)
+    completion_completeness = _clamp_sub(completion_ratio * 100.0)
+    time_efficiency = _clamp_sub((1.0 - min(1.0, duration_seconds / max(1.0, float(time_limit_seconds)))) * 100.0)
+    pace_steadiness = _clamp_sub(90.0 if moves_taken > 0 else 0.0)
+
+    if moves_taken == 0 and not solved:
+        final_score = _clamp_sub(0.2 * rule_accuracy * 0.25)
+    else:
+        final_score = _clamp_sub(
+            0.35 * move_optimality
+            + 0.20 * planning_latency
+            + 0.25 * rule_accuracy
+            + 0.20 * backtrack_control
+        )
+
+    sub_scores = {
+        "move_optimality": move_optimality,
+        "planning_latency": planning_latency,
+        "rule_accuracy": rule_accuracy,
+        "backtrack_control": backtrack_control,
+        "completion_completeness": completion_completeness,
+        "first_move_deliberation": first_move_deliberation,
+        "time_efficiency": time_efficiency,
+        "pace_steadiness": pace_steadiness,
+    }
+
+    puzzle_label = str(telemetry.get("puzzle_type", "aptitude")).replace("_", " ").title()
+    strengths = []
+    improvements = []
+    if move_optimality >= 85:
+        strengths.append(f"Near-optimal pathing ({moves_taken} moves vs. par {optimal_moves}).")
+    else:
+        improvements.append(f"Look ahead 2-3 steps before committing moves ({moves_taken} vs. par {optimal_moves}).")
+    if rule_accuracy >= 90:
+        strengths.append("Clean constraint adherence with minimal rule violations.")
+    else:
+        improvements.append("Double-check board constraints before placing/moving.")
+
+    return {
+        "content": move_optimality,
+        "delivery": time_efficiency,
+        "communication": completion_completeness,
+        "voice": pace_steadiness,
+        "confidence": rule_accuracy,
+        "structure": backtrack_control,
+        "final": final_score,
+        "wpm": 0.0,
+        "filler_count": 0,
+        "grammar_errors": rule_violations,
+        "relevance": round(completion_ratio, 2),
+        "sub_scores": sub_scores,
+        "feedback": {
+            "summary": f"{puzzle_label}: {'Solved' if solved else 'Incomplete'} in {moves_taken} moves (par {optimal_moves}) over {duration_seconds:.1f}s.",
+            "strengths": strengths or ["Completed interactive cognitive assessment."],
+            "improvements": improvements or ["Maintain this planning discipline on harder tiers."],
+            "tips": improvements or ["Great spatial & logical execution."],
+        },
+    }
