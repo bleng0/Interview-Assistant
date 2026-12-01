@@ -529,13 +529,18 @@ export default function Dashboard({ onStartPractice, onResumeSession, onReattemp
   const { stats, recent_sessions } = dashboardData;
 
   // Calculate average scores for radar chart
+  const history = dashboardData.score_history || [];
+  const avgCol = (col: "content" | "delivery" | "communication" | "voice" | "confidence" | "structure") =>
+    history.length > 0
+      ? Math.round((history.reduce((acc, h) => acc + (h[col] ?? stats.average_score ?? 0), 0) / history.length) * 10) / 10
+      : stats.average_score || 0;
   const averageScores = {
-    content: stats.average_score || 0,
-    delivery: stats.average_score || 0,
-    communication: stats.average_score || 0,
-    voice: stats.average_score || 0,
-    confidence: stats.average_score || 0,
-    structure: stats.average_score || 0,
+    content: avgCol("content"),
+    delivery: avgCol("delivery"),
+    communication: avgCol("communication"),
+    voice: avgCol("voice"),
+    confidence: avgCol("confidence"),
+    structure: avgCol("structure"),
   };
 
   // We don't have per-session breakdown of these in DashboardResponse yet, 
@@ -627,7 +632,10 @@ export default function Dashboard({ onStartPractice, onResumeSession, onReattemp
                     <BarChart3 className="w-5 h-5 text-primary-500" />
                     Your 6-Score Profile
                   </h3>
-                  <ScoreRadarChart scores={averageScores} />
+                  <ScoreRadarChart
+                    scores={averageScores}
+                    subScores={dashboardData.sub_score_averages}
+                  />
                   <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                     {[
                       {

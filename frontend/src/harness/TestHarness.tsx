@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import EvaluationWebChart from "../components/EvaluationWebChart";
 
 declare global {
   interface Window {
@@ -9,6 +10,7 @@ declare global {
 export const TestHarness: React.FC = () => {
   const params = new URLSearchParams(window.location.search);
   const harness = params.get("harness") || "ping";
+  const mode = params.get("mode") || "26";
   const seed = Number(params.get("seed") || "42");
   const difficulty = (params.get("difficulty") as "easy" | "medium" | "hard") || "easy";
   const [lastResult, setLastResult] = useState<unknown>(null);
@@ -31,6 +33,15 @@ export const TestHarness: React.FC = () => {
       {harness === "ping" && (
         <div data-testid="harness-ready" className="rounded-xl border border-slate-700 bg-slate-900 px-6 py-4 text-sm">
           MAIDA TestHarness Ready (seed={seed}, difficulty={difficulty})
+        </div>
+      )}
+      {harness === "web-chart" && (
+        <div className="w-full max-w-4xl rounded-xl border border-slate-800 bg-slate-900/90 p-4">
+          <EvaluationWebChart
+            variant={mode === "legacy" ? "verbal" : "combined"}
+            scores={{ content: 82, delivery: 76, communication: 84, voice: 71, confidence: 79, structure: 85, final: 80 }}
+            subScores={mode === "legacy" ? {} : { result_quantification: 92, move_optimality: 88 }}
+          />
         </div>
       )}
       <output data-testid="harness-result" className="sr-only">

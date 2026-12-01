@@ -406,6 +406,14 @@ function Recorder({
           question_order: questionOrder,
           domain: question.domain || "general",
           difficulty: question.difficulty || "medium",
+          video_metrics: videoMetrics
+            ? {
+                eye_contact_percent: videoMetrics.eyeContactPercent ?? 70,
+                movement_stability: videoMetrics.movementStability ?? 70,
+                expression: (videoMetrics as unknown as Record<string, string>).expression ?? "neutral",
+                visual_confidence: (videoMetrics as unknown as Record<string, number>).visual_confidence ?? 70,
+              }
+            : undefined,
         }),
       });
 

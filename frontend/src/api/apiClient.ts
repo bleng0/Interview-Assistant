@@ -73,6 +73,7 @@ export interface MLScores {
   filler_count: number;
   grammar_errors: number;
   relevance: number;
+  sub_scores?: Record<string, number>;
 }
 
 export interface LLMFeedback {
@@ -226,6 +227,7 @@ export interface DashboardResponse {
     structure: number;
     final: number;
   }>;
+  sub_score_averages?: Record<string, number>;
 }
 
 // ===========================================
