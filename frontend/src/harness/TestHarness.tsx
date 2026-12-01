@@ -4,6 +4,7 @@ import EightPuzzleGame from "../components/aptitude/EightPuzzleGame";
 import TowerOfHanoiGame from "../components/aptitude/TowerOfHanoiGame";
 import GeoSudokuGame from "../components/aptitude/GeoSudokuGame";
 import PipeConnectGame from "../components/aptitude/PipeConnectGame";
+import PatternMemoryGame from "../components/aptitude/PatternMemoryGame";
 
 declare global {
   interface Window {
@@ -16,6 +17,7 @@ export const TestHarness: React.FC = () => {
   const harness = params.get("harness") || "ping";
   const mode = params.get("mode") || "26";
   const seed = Number(params.get("seed") || "42");
+  const flashMs = Number(params.get("flashMs") || "600");
   const difficulty = (params.get("difficulty") as "easy" | "medium" | "hard") || "easy";
   const [lastResult, setLastResult] = useState<unknown>(null);
 
@@ -59,6 +61,15 @@ export const TestHarness: React.FC = () => {
       )}
       {harness === "pipe-connect" && (
         <PipeConnectGame seed={seed} difficulty={difficulty} onComplete={reportResult} harnessMode />
+      )}
+      {harness === "pattern-memory" && (
+        <PatternMemoryGame
+          seed={seed}
+          difficulty={difficulty}
+          onComplete={reportResult}
+          flashStepMs={flashMs}
+          harnessMode
+        />
       )}
       <output data-testid="harness-result" className="sr-only">
         {lastResult ? JSON.stringify(lastResult) : ""}
