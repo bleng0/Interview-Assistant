@@ -5,6 +5,8 @@ import TowerOfHanoiGame from "../components/aptitude/TowerOfHanoiGame";
 import GeoSudokuGame from "../components/aptitude/GeoSudokuGame";
 import PipeConnectGame from "../components/aptitude/PipeConnectGame";
 import PatternMemoryGame from "../components/aptitude/PatternMemoryGame";
+import AptitudeArena from "../components/aptitude/AptitudeArena";
+import { AudioFeedbackResponse } from "../api/apiClient";
 
 declare global {
   interface Window {
@@ -20,6 +22,8 @@ export const TestHarness: React.FC = () => {
   const flashMs = Number(params.get("flashMs") || "600");
   const difficulty = (params.get("difficulty") as "easy" | "medium" | "hard") || "easy";
   const [lastResult, setLastResult] = useState<unknown>(null);
+  const [flowStage, setFlowStage] = useState<"arena" | "feedback" | "summary">("arena");
+  const [flowFeedback, setFlowFeedback] = useState<AudioFeedbackResponse | null>(null);
 
   const reportResult = (res: unknown) => {
     window.__HARNESS_LAST_RESULT__ = res;
@@ -70,6 +74,64 @@ export const TestHarness: React.FC = () => {
           flashStepMs={flashMs}
           harnessMode
         />
+      )}
+      {harness === "interview-flow" && (
+        <div className="w-full h-full flex flex-col items-center justify-center">
+          <span data-testid="flow-stage" className="sr-only">{flowStage}</span>
+          {flowStage === "arena" && (
+            <AptitudeArena
+              question={{
+                id: -101,
+                question: "Interactive Spatial Search (8-Puzzle)",
+                ideal_answer: "Solve in minimal moves",
+                category: "aptitude",
+                question_type: "aptitude",
+                puzzle_type: "eight_puzzle",
+                puzzle_seed: seed,
+                difficulty,
+                time_limit_seconds: 180,
+              }}
+              questionIndex={0}
+              totalQuestions={2}
+              userId="test-user"
+              sessionId="test-session"
+              domain="general"
+              harnessMode
+              onComplete={(fb) => {
+                setFlowFeedback(fb);
+                setFlowStage("feedback");
+              }}
+              onSkip={() => setFlowStage("summary")}
+              onBack={() => setFlowStage("arena")}
+            />
+          )}
+          {flowStage === "feedback" && flowFeedback && (
+            <div className="w-full max-w-4xl rounded-xl border border-slate-800 bg-slate-900 p-4 space-y-3">
+              <EvaluationWebChart
+                variant="aptitude"
+                scores={flowFeedback.scores as unknown as Record<string, number>}
+                subScores={flowFeedback.scores.sub_scores}
+              />
+              <button
+                type="button"
+                data-testid="flow-to-summary-btn"
+                onClick={() => setFlowStage("summary")}
+                className="px-4 py-2 rounded-lg bg-sky-600 text-xs font-semibold text-white"
+              >
+                Continue to Summary
+              </button>
+            </div>
+          )}
+          {flowStage === "summary" && (
+            <div className="w-full max-w-4xl rounded-xl border border-slate-800 bg-slate-900 p-4">
+              <EvaluationWebChart
+                variant="combined"
+                scores={{ content: 84, delivery: 80, communication: 82, voice: 78, confidence: 85, structure: 86, final: 83 }}
+                subScores={{ ...(flowFeedback?.scores.sub_scores || {}), move_optimality: 95 }}
+              />
+            </div>
+          )}
+        </div>
       )}
       <output data-testid="harness-result" className="sr-only">
         {lastResult ? JSON.stringify(lastResult) : ""}

@@ -9,6 +9,7 @@ import TestHarness from "./harness/TestHarness";
 import AuthForms from "./components/AuthForms";
 import Dashboard from "./components/Dashboard";
 import Recorder from "./components/Recorder";
+import AptitudeArena from "./components/aptitude/AptitudeArena";
 import FeedbackCard from "./components/FeedbackCard";
 import InterviewSummary from "./components/InterviewSummary";
 import AdminUpload from "./components/AdminUpload";
@@ -1274,6 +1275,26 @@ function AppContent() {
   // State for custom upload modal
   const [showCustomUploadModal, setShowCustomUploadModal] = useState(false);
 
+  const ensureSessionHasAptitudeQuestion = (list: SmartQuestion[]): SmartQuestion[] => {
+    if (list.some((q) => q.category === "aptitude" || Boolean(q.puzzle_type))) {
+      return list;
+    }
+    const virtualAptitude: SmartQuestion = {
+      id: -101,
+      question: "Interactive Spatial Search (8-Puzzle): Slide the numbered tiles into the Goal State in as few moves as possible.",
+      ideal_answer: "Solve the 8-puzzle using minimal state-space transitions.",
+      category: "aptitude",
+      domain: "general",
+      difficulty: "medium",
+      keywords: ["puzzle:eight_puzzle", "spatial", "planning"],
+      time_limit_seconds: 180,
+      question_type: "aptitude",
+      puzzle_type: "eight_puzzle",
+      puzzle_seed: Math.floor(Math.random() * 900000) + 100,
+    };
+    return [...list, virtualAptitude];
+  };
+
   const handleQuestionsLoaded = (loadedQuestions: Question[]) => {
     // Close the modal if open
     setShowCustomUploadModal(false);
@@ -1287,8 +1308,11 @@ function AppContent() {
       difficulty: "medium",
       keywords: [],
       time_limit_seconds: 120,
+      question_type: q.question_type,
+      puzzle_type: q.puzzle_type,
+      puzzle_seed: q.puzzle_seed,
     }));
-    setQuestions(smartQuestions);
+    setQuestions(ensureSessionHasAptitudeQuestion(smartQuestions));
     setPhase("questions");
     setCurrentQuestionIndex(0);
     setCompletedQuestions([]);
@@ -2599,7 +2623,9 @@ function AppContent() {
                         className="px-6 py-5"
                       >
                         <Play className="w-5 h-5" />
-                        Start Recording
+                        {currentQuestion.category === "aptitude" || currentQuestion.puzzle_type
+                          ? "Start Interactive Puzzle"
+                          : "Start Recording"}
                       </Button>
                       <Button
                         size="lg"
@@ -2756,24 +2782,38 @@ function AppContent() {
               </div>
             )}
 
-            {/* Recording Phase - Full Screen */}
+            {/* Recording / Interactive Aptitude Phase - Full Screen */}
             {phase === "record" && currentQuestion && (
               <div className="fixed inset-0 z-40 bg-stone-50 dark:bg-surface-900">
-                <Recorder
-                  question={{
-                    ...currentQuestion,
-                    questionNumber: currentQuestionIndex + 1,
-                    totalQuestions: questions.length,
-                    domain: selectedDomain?.name || "General",
-                  }}
-                  jobDescription={jobDescription}
-                  userId={user?.id || ""}
-                  sessionId={sessionId || ""}
-                  questionOrder={currentQuestionIndex + 1}
-                  onRecordingComplete={handleRecordingComplete}
-                  onSkip={handleSkipQuestion}
-                  onBack={() => setPhase("questions")}
-                />
+                {currentQuestion.category === "aptitude" || currentQuestion.puzzle_type ? (
+                  <AptitudeArena
+                    question={currentQuestion}
+                    questionIndex={currentQuestionIndex}
+                    totalQuestions={questions.length}
+                    userId={user?.id || ""}
+                    sessionId={sessionId || ""}
+                    domain={selectedDomain?.name || "general"}
+                    onComplete={handleRecordingComplete}
+                    onSkip={handleSkipQuestion}
+                    onBack={() => setPhase("questions")}
+                  />
+                ) : (
+                  <Recorder
+                    question={{
+                      ...currentQuestion,
+                      questionNumber: currentQuestionIndex + 1,
+                      totalQuestions: questions.length,
+                      domain: selectedDomain?.name || "General",
+                    }}
+                    jobDescription={jobDescription}
+                    userId={user?.id || ""}
+                    sessionId={sessionId || ""}
+                    questionOrder={currentQuestionIndex + 1}
+                    onRecordingComplete={handleRecordingComplete}
+                    onSkip={handleSkipQuestion}
+                    onBack={() => setPhase("questions")}
+                  />
+                )}
               </div>
             )}
 

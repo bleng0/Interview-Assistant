@@ -53,6 +53,11 @@ export interface Question {
   question: string;
   ideal_answer: string;
   category: string;
+  question_type?: "verbal" | "aptitude";
+  puzzle_type?: string;
+  puzzle_seed?: number;
+  time_limit_seconds?: number;
+  difficulty?: string;
 }
 
 export interface QuestionsResponse {
@@ -136,6 +141,7 @@ export interface AudioFeedbackResponse {
   voice_feedback?: string[];
   confidence_feedback?: string[];
   structure_feedback?: string[];
+  puzzle_metrics?: Record<string, unknown>;
 }
 
 export interface HealthResponse {
@@ -661,6 +667,9 @@ export interface SmartQuestion {
   difficulty: string;
   time_limit_seconds: number;
   keywords: string[];
+  question_type?: "verbal" | "aptitude";
+  puzzle_type?: string;
+  puzzle_seed?: number;
 }
 
 export interface SmartQuestionsResponse {
@@ -982,3 +991,30 @@ export const uploadCustomQuestionsToDB = async (
 
   return response.json();
 };
+
+
+export async function submitAptitudeAttempt(payload: {
+  question_id: number;
+  question_text: string;
+  user_id: string;
+  session_id: string;
+  question_order: number;
+  domain: string;
+  difficulty: string;
+  time_limit_seconds: number;
+  telemetry: unknown;
+}): Promise<AudioFeedbackResponse> {
+  const token = await getAuthToken();
+  const res = await fetch(`${API_BASE_URL}/submit_aptitude`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error(`submit_aptitude failed (${res.status})`);
+  }
+  return res.json();
+}
