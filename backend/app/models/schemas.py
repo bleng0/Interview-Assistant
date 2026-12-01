@@ -45,8 +45,16 @@ class QuestionsResponse(BaseModel):
 # ML Scores Schemas (6-SCORE SYSTEM)
 # ===========================================
 
+class VideoMetricsPayload(BaseModel):
+    """Client-side facial/posture telemetry from face-api.js."""
+    eye_contact_percent: float = Field(default=70.0, ge=0, le=100)
+    movement_stability: float = Field(default=70.0, ge=0, le=100)
+    expression: str = Field(default="neutral")
+    visual_confidence: float = Field(default=70.0, ge=0, le=100)
+
+
 class MLScores(BaseModel):
-    """Model representing ML-calculated scores for an answer (0-100 scale) - 6 Score System."""
+    """Model representing ML-calculated scores for an answer (0-100 scale) - 6 Score System + 26 Sub-Criteria."""
     content: float = Field(..., ge=0, le=100, description="Content relevance score (0-100)", example=75.5)
     delivery: float = Field(..., ge=0, le=100, description="Delivery score (WPM, fillers) (0-100)", example=82.0)
     communication: float = Field(..., ge=0, le=100, description="Communication score (grammar) (0-100)", example=88.0)
@@ -58,6 +66,7 @@ class MLScores(BaseModel):
     filler_count: int = Field(..., ge=0, description="Number of filler words detected", example=3)
     grammar_errors: int = Field(..., ge=0, description="Number of grammar errors detected", example=2)
     relevance: float = Field(..., ge=0, le=1, description="Semantic similarity to ideal answer", example=0.78)
+    sub_scores: Dict[str, float] = Field(default_factory=dict, description="Granular 22-verbal / 4-aptitude sub-criteria scores (0-100)")
 
 
 class VoiceAnalysis(BaseModel):
@@ -223,6 +232,7 @@ class DashboardResponse(BaseModel):
     stats: DashboardStats = Field(..., description="Performance statistics")
     recent_sessions: List[SessionSummary] = Field(default=[], description="Recent practice sessions")
     score_history: List[Dict[str, Any]] = Field(default=[], description="Score over time for charts")
+    sub_score_averages: Dict[str, float] = Field(default_factory=dict, description="Average sub-criterion scores across attempts")
 
 
 class ProgressChartData(BaseModel):

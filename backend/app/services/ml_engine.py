@@ -1436,7 +1436,18 @@ def score_answer(
     
     result["final"] = _clamp_score(final_score)
     result["raw_final"] = _clamp_score(raw_final_score)  # Store raw for debugging
-    
+
+    # Compute 22 minute verbal/vocal/visual sub-criteria
+    result["sub_scores"] = compute_22_verbal_sub_scores(
+        transcript=transcript,
+        duration_seconds=duration_seconds,
+        ideal_answer=ideal_answer,
+        time_limit_seconds=120,
+        voice_analysis=result.get("voice_analysis"),
+        video_metrics=video_analysis,
+        precomputed=result,
+    )
+
     return result
 
 
@@ -2188,7 +2199,21 @@ def score_answer_by_keywords(
     )
     
     result["final"] = round(max(0.0, min(100.0, final_score)), 1)
-    
+
+    # Also compute voice, structure, confidence, and 22 sub-scores so /submit_answer never drops them
+    structure_analysis = calculate_structure_score(transcript)
+    result["voice"] = 70.0
+    result["structure"] = _clamp_score(structure_analysis["final_score"])
+    result["confidence"] = 70.0
+    result["sub_scores"] = compute_22_verbal_sub_scores(
+        transcript=transcript,
+        duration_seconds=duration_seconds,
+        ideal_answer=ideal_answer or "",
+        keywords=keywords,
+        time_limit_seconds=120,
+        precomputed=result,
+    )
+
     return result
 
 
@@ -2228,3 +2253,269 @@ def get_keyword_feedback(result: Dict) -> List[str]:
         tips.append("Focus on sentence structure and grammar for clearer communication")
     
     return tips
+
+
+# ===========================================
+# 26-Criterion Sub-Score Engine
+# ===========================================
+
+VERBAL_SUB_CRITERIA_KEYS: tuple[str, ...] = (
+    # Content (3)
+    "semantic_alignment",
+    "keyword_coverage",
+    "conceptual_depth",
+    # Delivery (3)
+    "pace_optimality",
+    "filler_control",
+    "conciseness",
+    # Communication (5)
+    "grammar_accuracy",
+    "lexical_diversity",
+    "sentence_cadence",
+    "transition_flow",
+    "professional_register",
+    # Voice (3)
+    "pitch_expressiveness",
+    "vocal_projection",
+    "pause_cadence",
+    # Confidence (4)
+    "verbal_decisiveness",
+    "eye_contact",
+    "posture_stability",
+    "facial_engagement",
+    # Structure (4)
+    "situation_framing",
+    "task_ownership",
+    "action_specificity",
+    "result_quantification",
+)
+
+APTITUDE_SUB_CRITERIA_KEYS: tuple[str, ...] = (
+    "move_optimality",
+    "planning_latency",
+    "rule_accuracy",
+    "backtrack_control",
+)
+
+_HEDGING_PATTERNS = (
+    "maybe",
+    "i guess",
+    "sort of",
+    "kind of",
+    "probably",
+    "might have",
+    "not sure",
+    "possibly",
+    "i think maybe",
+)
+
+_ASSERTIVE_VERBS = (
+    "led",
+    "architected",
+    "built",
+    "designed",
+    "diagnosed",
+    "implemented",
+    "deployed",
+    "delivered",
+    "resolved",
+    "optimized",
+    "reduced",
+    "increased",
+    "owned",
+    "drove",
+)
+
+
+def _clamp_sub(val: float) -> float:
+    return round(max(0.0, min(100.0, float(val))), 1)
+
+
+def compute_22_verbal_sub_scores(
+    transcript: str,
+    duration_seconds: float,
+    ideal_answer: str = "",
+    keywords: Optional[List[str]] = None,
+    time_limit_seconds: int = 120,
+    voice_analysis: Optional[Dict] = None,
+    video_metrics: Optional[Dict] = None,
+    precomputed: Optional[Dict] = None,
+) -> Dict[str, float]:
+    """Compute all 22 verbal/vocal/visual sub-criteria on a 0-100 scale."""
+    text = (transcript or "").strip()
+    lower = text.lower()
+    words = re.findall(r"\b\w+\b", lower)
+    word_count = len(words)
+
+    # 1. Content
+    if precomputed and "relevance" in precomputed:
+        sem_sim = float(precomputed["relevance"])
+    elif text and ideal_answer:
+        try:
+            sem_sim = float(compute_relevance(text, ideal_answer))
+        except Exception:
+            sem_sim = 0.5
+    else:
+        sem_sim = 0.5
+    semantic_alignment = _clamp_sub(sem_sim * 100.0)
+
+    if precomputed and "keyword_match_pct" in precomputed and keywords:
+        keyword_coverage = _clamp_sub(precomputed["keyword_match_pct"])
+    elif keywords:
+        matched = sum(1 for kw in keywords if kw.lower() in lower)
+        keyword_coverage = _clamp_sub((matched / max(1, len(keywords))) * 100.0)
+    elif precomputed and "content_analysis" in precomputed:
+        keyword_coverage = _clamp_sub(precomputed["content_analysis"].get("keyword_coverage", semantic_alignment))
+    else:
+        keyword_coverage = semantic_alignment
+
+    quant_tokens = re.findall(r"\b\d+(?:\.\d+)?(?:\s*%|\s*ms|\s*s|\s*x|\s*k|\s*m)?\b", lower)
+    sentences = [s.strip() for s in re.split(r"[.!?]+", text) if s.strip()]
+    length_score = min(65.0, (word_count / 60.0) * 65.0) if word_count > 0 else 0.0
+    quant_bonus = min(20.0, len(quant_tokens) * 10.0)
+    clause_bonus = min(15.0, len(sentences) * 5.0)
+    conceptual_depth = _clamp_sub(length_score + quant_bonus + clause_bonus)
+
+    # 2. Delivery
+    wpm = float(precomputed["wpm"]) if (precomputed and "wpm" in precomputed) else compute_wpm(text, max(1.0, duration_seconds))
+    if wpm <= 0:
+        pace_optimality = 50.0
+    elif 130.0 <= wpm <= 160.0:
+        pace_optimality = 100.0
+    elif wpm < 130.0:
+        pace_optimality = _clamp_sub(100.0 - (130.0 - wpm) * 1.1)
+    else:
+        pace_optimality = _clamp_sub(100.0 - (wpm - 160.0) * 1.1)
+
+    filler_count = int(precomputed["filler_count"]) if (precomputed and "filler_count" in precomputed) else count_fillers(text)[0]
+    filler_ratio = filler_count / max(1, word_count)
+    filler_control = _clamp_sub(100.0 - filler_ratio * 500.0)
+
+    duration_ratio = duration_seconds / max(1.0, float(time_limit_seconds))
+    conciseness = 90.0 if 0.1 <= duration_ratio <= 1.05 else _clamp_sub(90.0 - abs(duration_ratio - 0.5) * 40.0)
+
+    # 3. Communication
+    comm = precomputed.get("communication_analysis", {}).get("factors", {}) if precomputed else {}
+    grammar_errors = int(precomputed.get("grammar_errors", comm.get("grammar", {}).get("errors", 0))) if precomputed else 0
+    grammar_accuracy = _clamp_sub(100.0 - grammar_errors * 5.0)
+
+    unique_ratio = len(set(words)) / max(1, word_count)
+    lexical_diversity = _clamp_sub(min(100.0, unique_ratio * 125.0))
+
+    avg_sent_len = word_count / max(1, len(sentences))
+    sentence_cadence = _clamp_sub(100.0 - abs(avg_sent_len - 16.0) * 2.5)
+
+    connectors = ("first", "second", "then", "furthermore", "however", "therefore", "as a result", "finally", "consequently", "meanwhile")
+    conn_hits = sum(1 for c in connectors if c in lower)
+    transition_flow = _clamp_sub(50.0 + min(50.0, conn_hits * 16.0))
+
+    assertive_hits = sum(1 for v in _ASSERTIVE_VERBS if re.search(rf"\b{v}\b", lower))
+    professional_register = _clamp_sub(55.0 + min(45.0, assertive_hits * 12.0))
+
+    # 4. Voice
+    va = voice_analysis or {}
+    pitch_expressiveness = _clamp_sub(va.get("pitch_variation", 70.0))
+    vocal_projection = _clamp_sub(va.get("energy_projection", 70.0))
+    pause_cadence = _clamp_sub(va.get("pause_appropriateness", 70.0))
+
+    # 5. Confidence
+    hedge_hits = sum(lower.count(h) for h in _HEDGING_PATTERNS)
+    verbal_decisiveness = _clamp_sub(86.0 - hedge_hits * 14.0 + min(14.0, assertive_hits * 4.0))
+
+    vm = video_metrics or {}
+    eye_contact = _clamp_sub(vm.get("eye_contact_percent", vm.get("eye_contact", 70.0)))
+    posture_stability = _clamp_sub(vm.get("movement_stability", vm.get("body_stability", 70.0)))
+    expr = str(vm.get("expression", "neutral")).lower()
+    expr_base = 88.0 if expr in ("happy", "engaged", "surprised") else (74.0 if expr == "neutral" else 55.0)
+    vis_conf = float(vm.get("visual_confidence", expr_base))
+    facial_engagement = _clamp_sub(0.5 * expr_base + 0.5 * vis_conf)
+
+    # 6. Structure (STAR)
+    sit_hits = any(k in lower for k in ("situation", "context", "previously", "in my", "when our", "faced", "problem", "spiked"))
+    task_hits = any(k in lower for k in ("task", "goal", "responsible", "my role", "needed to", "objective", "assigned"))
+    act_hits = assertive_hits >= 1 or any(k in lower for k in ("i ", "implemented", "built", "profiled", "created"))
+    res_hits = len(quant_tokens) > 0 or any(k in lower for k in ("as a result", "outcome", "dropped", "improved", "saved", "increased", "reduced"))
+
+    situation_framing = _clamp_sub(82.0 if sit_hits else 45.0)
+    task_ownership = _clamp_sub(82.0 if task_hits else 45.0)
+    action_specificity = _clamp_sub(85.0 if act_hits else 45.0)
+    result_quantification = _clamp_sub((88.0 if len(quant_tokens) > 0 else 72.0) if res_hits else 40.0)
+
+    return {
+        "semantic_alignment": semantic_alignment,
+        "keyword_coverage": keyword_coverage,
+        "conceptual_depth": conceptual_depth,
+        "pace_optimality": pace_optimality,
+        "filler_control": filler_control,
+        "conciseness": conciseness,
+        "grammar_accuracy": grammar_accuracy,
+        "lexical_diversity": lexical_diversity,
+        "sentence_cadence": sentence_cadence,
+        "transition_flow": transition_flow,
+        "professional_register": professional_register,
+        "pitch_expressiveness": pitch_expressiveness,
+        "vocal_projection": vocal_projection,
+        "pause_cadence": pause_cadence,
+        "verbal_decisiveness": verbal_decisiveness,
+        "eye_contact": eye_contact,
+        "posture_stability": posture_stability,
+        "facial_engagement": facial_engagement,
+        "situation_framing": situation_framing,
+        "task_ownership": task_ownership,
+        "action_specificity": action_specificity,
+        "result_quantification": result_quantification,
+    }
+
+
+def backfill_sub_scores_from_attempt(attempt: Dict) -> Dict[str, float]:
+    """Return all 22 verbal sub-scores (plus any persisted aptitude keys) from an attempt row without NaNs."""
+    raw_ml = attempt.get("ml_scores")
+    parsed_ml: Dict = {}
+    if isinstance(raw_ml, dict):
+        parsed_ml = raw_ml
+    elif isinstance(raw_ml, str) and raw_ml.strip():
+        try:
+            import json as _json
+            parsed_ml = _json.loads(raw_ml)
+        except Exception:
+            parsed_ml = {}
+
+    existing_subs = parsed_ml.get("sub_scores")
+    if isinstance(existing_subs, dict) and len(existing_subs) >= 4:
+        return {k: _clamp_sub(v) for k, v in existing_subs.items() if v is not None}
+
+    def _col(name: str, default: float = 70.0) -> float:
+        val = attempt.get(name)
+        return _clamp_sub(default if val is None else float(val))
+
+    content = _col("content_score", 0.0)
+    delivery = _col("delivery_score", 0.0)
+    comm = _col("communication_score", 0.0)
+    voice = _col("voice_score", 70.0)
+    conf = _col("confidence_score", 70.0)
+    struct = _col("structure_score", 70.0)
+
+    return {
+        "semantic_alignment": content,
+        "keyword_coverage": content,
+        "conceptual_depth": content,
+        "pace_optimality": delivery,
+        "filler_control": delivery,
+        "conciseness": delivery,
+        "grammar_accuracy": comm,
+        "lexical_diversity": comm,
+        "sentence_cadence": comm,
+        "transition_flow": comm,
+        "professional_register": comm,
+        "pitch_expressiveness": voice,
+        "vocal_projection": voice,
+        "pause_cadence": voice,
+        "verbal_decisiveness": conf,
+        "eye_contact": conf,
+        "posture_stability": conf,
+        "facial_engagement": conf,
+        "situation_framing": struct,
+        "task_ownership": struct,
+        "action_specificity": struct,
+        "result_quantification": struct,
+    }

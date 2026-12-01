@@ -197,7 +197,22 @@ async def get_dashboard_overview(
     # We need to fetch attempts separately for charts as they are not in stats anymore
     attempts = await get_user_attempts(user_id, limit=50)
     score_history = generate_score_history(attempts)
-    
+
+    # Aggregate 26-criterion sub-score averages (backfilling legacy attempts)
+    from app.services.ml_engine import backfill_sub_scores_from_attempt
+    sub_buckets: Dict[str, List[float]] = defaultdict(list)
+    for att in attempts:
+        if att.get("final_score") is None and att.get("content_score") is None:
+            continue
+        subs = backfill_sub_scores_from_attempt(att)
+        for k, v in subs.items():
+            sub_buckets[k].append(float(v))
+    sub_score_averages = {
+        k: round(sum(vals) / len(vals), 1)
+        for k, vals in sub_buckets.items()
+        if vals
+    }
+
     return DashboardResponse(
         user=UserResponse(
             id=user_id,
@@ -216,7 +231,8 @@ async def get_dashboard_overview(
             weaknesses=weaknesses
         ),
         recent_sessions=recent_sessions,
-        score_history=score_history
+        score_history=score_history,
+        sub_score_averages=sub_score_averages,
     )
 
 

@@ -1032,6 +1032,9 @@ async def upload_audio(
                 "confidence_feedback": ml_scores_raw.get("confidence_feedback", [])
             }
         
+        if video_dict:
+            ml_scores["video_metrics"] = video_dict
+
         logger.info(f"ML scores calculated: content={ml_scores['content']:.1f}, delivery={ml_scores['delivery']:.1f}, communication={ml_scores['communication']:.1f}, final={ml_scores['final']:.1f}")
         
         # Generate LLM feedback
@@ -1146,6 +1149,7 @@ class AnswerSubmission(BaseModel):
     question_order: int = 1  # Position in session (1-10)
     domain: Optional[str] = "general"  # Question domain
     difficulty: Optional[str] = "medium"  # Question difficulty
+    video_metrics: Optional[dict] = None  # Client-side face-api.js telemetry
 
 
 @router.post("/submit_answer", response_model=AudioFeedbackResponse)
@@ -1225,8 +1229,9 @@ async def submit_answer(
     # Get keywords from question (if available)
     keywords = question.get("keywords", [])
     
-    # Calculate ML scores using keyword-based scoring (0-10 scale)
+    # Calculate ML scores (unified 6-pillar + 22 sub-criteria)
     try:
+        video_dict = submission.video_metrics or None
         if keywords:
             logger.debug(f"Calculating keyword-based scores with {len(keywords)} keywords")
             ml_scores = await run_in_threadpool(
@@ -1236,6 +1241,16 @@ async def submit_answer(
                 duration_seconds=duration_seconds,
                 ideal_answer=question["ideal_answer"]
             )
+            if video_dict:
+                from app.services.ml_engine import compute_22_verbal_sub_scores
+                ml_scores["sub_scores"] = compute_22_verbal_sub_scores(
+                    transcript=transcript,
+                    duration_seconds=duration_seconds,
+                    ideal_answer=question["ideal_answer"],
+                    keywords=keywords,
+                    video_metrics=video_dict,
+                    precomputed=ml_scores,
+                )
         else:
             # Fallback to semantic similarity scoring
             logger.debug("Calculating semantic similarity scores")
@@ -1243,12 +1258,16 @@ async def submit_answer(
                 score_answer,
                 transcript=transcript,
                 duration_seconds=duration_seconds,
-                ideal_answer=question["ideal_answer"]
+                ideal_answer=question["ideal_answer"],
+                video_analysis=video_dict,
             )
             ml_scores = {
                 "content": ml_scores_raw["content"],
                 "delivery": ml_scores_raw["delivery"],
                 "communication": ml_scores_raw["communication"],
+                "voice": ml_scores_raw.get("voice", 70.0),
+                "confidence": ml_scores_raw.get("confidence", 70.0),
+                "structure": ml_scores_raw.get("structure", 70.0),
                 "final": ml_scores_raw["final"],
                 "wpm": ml_scores_raw["wpm"],
                 "filler_count": ml_scores_raw["filler_count"],
@@ -1259,9 +1278,13 @@ async def submit_answer(
                 "keyword_match_pct": 0.0,
                 "filler_details": ml_scores_raw.get("filler_details", []),
                 "grammar_details": ml_scores_raw.get("grammar_details", []),
-                "wpm_feedback": ml_scores_raw.get("wpm_feedback", "")
+                "wpm_feedback": ml_scores_raw.get("wpm_feedback", ""),
+                "sub_scores": ml_scores_raw.get("sub_scores", {}),
             }
         
+        if video_dict:
+            ml_scores["video_metrics"] = video_dict
+
         logger.info(f"ML scores calculated: content={ml_scores['content']:.1f}, delivery={ml_scores['delivery']:.1f}, communication={ml_scores['communication']:.1f}, final={ml_scores['final']:.1f}")
         
         # Generate LLM feedback
@@ -1313,11 +1336,15 @@ async def submit_answer(
                 content=ml_scores["content"],
                 delivery=ml_scores["delivery"],
                 communication=ml_scores["communication"],
+                voice=ml_scores.get("voice", 70.0),
+                confidence=ml_scores.get("confidence", 70.0),
+                structure=ml_scores.get("structure", 70.0),
                 final=ml_scores["final"],
                 wpm=ml_scores["wpm"],
                 filler_count=ml_scores["filler_count"],
                 grammar_errors=ml_scores["grammar_errors"],
-                relevance=ml_scores["relevance"]
+                relevance=ml_scores["relevance"],
+                sub_scores=ml_scores.get("sub_scores", {}),
             ),
             feedback=llm_feedback,
             keywords_found=ml_scores.get("keywords_found", []),
