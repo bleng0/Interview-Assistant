@@ -1,0 +1,24 @@
+.git
+frontend
+venv
+venv312
+venv*
+.venv*
+Claude outputs
+docs
+deploy
+.agent
+**/.env
+**/.env.*
+**/__pycache__
+**/*.pyc
+.pytest_cache
+backend/uploads
+backend/*.log*
+*.wav
+*.mp3
+*.m4a
+*.zip
+mcp_config.example.json
+HANDOFF.md
+README.md

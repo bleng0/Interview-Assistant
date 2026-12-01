@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     
     # Transcription Configuration (Faster-Whisper for local high-quality transcription)
     transcription_provider: str = "faster_whisper"
-    whisper_model_size: str = "small"
+    whisper_model_size: str = "base"
     openai_api_key: str = ""
     assemblyai_api_key: str = ""
     
