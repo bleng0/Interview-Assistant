@@ -1,0 +1,43 @@
+import React, { useState } from "react";
+
+declare global {
+  interface Window {
+    __HARNESS_LAST_RESULT__?: unknown;
+  }
+}
+
+export const TestHarness: React.FC = () => {
+  const params = new URLSearchParams(window.location.search);
+  const harness = params.get("harness") || "ping";
+  const seed = Number(params.get("seed") || "42");
+  const difficulty = (params.get("difficulty") as "easy" | "medium" | "hard") || "easy";
+  const [lastResult, setLastResult] = useState<unknown>(null);
+
+  const reportResult = (res: unknown) => {
+    window.__HARNESS_LAST_RESULT__ = res;
+    setLastResult(res);
+  };
+
+  // Suppress unused warnings until puzzle harnesses are wired in Tasks 3-8
+  void seed;
+  void difficulty;
+  void reportResult;
+
+  return (
+    <div
+      data-testid="harness-root"
+      className="min-h-screen h-[100dvh] w-full overflow-hidden bg-slate-950 text-slate-100 flex flex-col items-center justify-center p-4"
+    >
+      {harness === "ping" && (
+        <div data-testid="harness-ready" className="rounded-xl border border-slate-700 bg-slate-900 px-6 py-4 text-sm">
+          MAIDA TestHarness Ready (seed={seed}, difficulty={difficulty})
+        </div>
+      )}
+      <output data-testid="harness-result" className="sr-only">
+        {lastResult ? JSON.stringify(lastResult) : ""}
+      </output>
+    </div>
+  );
+};
+
+export default TestHarness;

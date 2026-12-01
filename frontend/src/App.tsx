@@ -5,6 +5,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import TestHarness from "./harness/TestHarness";
 import AuthForms from "./components/AuthForms";
 import Dashboard from "./components/Dashboard";
 import Recorder from "./components/Recorder";
@@ -2861,6 +2862,13 @@ function AppContent() {
 // ===========================================
 
 export default function App() {
+  if (
+    (import.meta.env.DEV || import.meta.env.MODE === "test") &&
+    new URLSearchParams(window.location.search).has("harness")
+  ) {
+    return <TestHarness />;
+  }
+
   return (
     <AuthProvider>
       <AppContent />
