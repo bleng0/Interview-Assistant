@@ -3,6 +3,7 @@ import EvaluationWebChart from "../components/EvaluationWebChart";
 import EightPuzzleGame from "../components/aptitude/EightPuzzleGame";
 import TowerOfHanoiGame from "../components/aptitude/TowerOfHanoiGame";
 import GeoSudokuGame from "../components/aptitude/GeoSudokuGame";
+import PipeConnectGame from "../components/aptitude/PipeConnectGame";
 
 declare global {
   interface Window {
@@ -55,6 +56,9 @@ export const TestHarness: React.FC = () => {
       )}
       {harness === "geo-sudoku" && (
         <GeoSudokuGame seed={seed} difficulty={difficulty} onComplete={reportResult} harnessMode />
+      )}
+      {harness === "pipe-connect" && (
+        <PipeConnectGame seed={seed} difficulty={difficulty} onComplete={reportResult} harnessMode />
       )}
       <output data-testid="harness-result" className="sr-only">
         {lastResult ? JSON.stringify(lastResult) : ""}
