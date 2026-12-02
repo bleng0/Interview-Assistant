@@ -195,23 +195,11 @@ async def get_dashboard_overview(
     
     # Generate score history for charts (daily averages)
     # We need to fetch attempts separately for charts as they are not in stats anymore
-    attempts = await get_user_attempts(user_id, limit=50)
+    attempts = await get_user_attempts(user_id, limit=1000)
     score_history = generate_score_history(attempts)
 
-    # Aggregate 26-criterion sub-score averages (backfilling legacy attempts)
-    from app.services.ml_engine import backfill_sub_scores_from_attempt
-    sub_buckets: Dict[str, List[float]] = defaultdict(list)
-    for att in attempts:
-        if att.get("final_score") is None and att.get("content_score") is None:
-            continue
-        subs = backfill_sub_scores_from_attempt(att)
-        for k, v in subs.items():
-            sub_buckets[k].append(float(v))
-    sub_score_averages = {
-        k: round(sum(vals) / len(vals), 1)
-        for k, vals in sub_buckets.items()
-        if vals
-    }
+    all_sessions = stats.get("all_sessions") or stats.get("recent_sessions") or []
+    evolution = compute_radial_web_evolution(all_sessions, attempts)
 
     return DashboardResponse(
         user=UserResponse(
@@ -232,8 +220,100 @@ async def get_dashboard_overview(
         ),
         recent_sessions=recent_sessions,
         score_history=score_history,
-        sub_score_averages=sub_score_averages,
+        sub_score_averages=evolution["sub_score_averages"],
+        previous_sub_score_averages=evolution["previous_sub_score_averages"],
+        sub_score_deltas=evolution["sub_score_deltas"],
+        category_averages=evolution["category_averages"],
+        category_deltas=evolution["category_deltas"],
+        latest_completed_session_id=evolution["latest_completed_session_id"],
     )
+
+
+def compute_radial_web_evolution(
+    sessions: List[Dict[str, Any]],
+    attempts: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Compute cumulative radial web averages and latest-completed-session-only +/- deltas."""
+    from app.services.ml_engine import backfill_sub_scores_from_attempt
+    from app.services.supabase_db import is_attempt_skipped
+
+    scored_attempts = [
+        a for a in attempts
+        if not is_attempt_skipped(a)
+        and (a.get("final_score") is not None or a.get("content_score") is not None)
+    ]
+
+    completed_sessions = [
+        s for s in sessions
+        if str(s.get("status") or "").lower() == "completed" and s.get("id")
+    ]
+    completed_sessions.sort(key=lambda s: str(s.get("completed_at") or s.get("created_at") or ""))
+
+    attempts_by_sid: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    legacy_attempts: List[Dict[str, Any]] = []
+    for a in scored_attempts:
+        sid = a.get("session_id")
+        if sid:
+            attempts_by_sid[str(sid)].append(a)
+        else:
+            legacy_attempts.append(a)
+
+    active_completed = [s for s in completed_sessions if attempts_by_sid.get(str(s["id"]))]
+    latest_completed_session_id: Optional[str] = (
+        str(active_completed[-1]["id"]) if active_completed else None
+    )
+
+    if active_completed:
+        curr_attempts = list(legacy_attempts)
+        for s in active_completed:
+            curr_attempts.extend(attempts_by_sid[str(s["id"])])
+        prev_attempts = list(legacy_attempts)
+        for s in active_completed[:-1]:
+            prev_attempts.extend(attempts_by_sid[str(s["id"])])
+    else:
+        curr_attempts = list(legacy_attempts)
+        prev_attempts = []
+
+    def _agg_subs(att_list: List[Dict[str, Any]]) -> Dict[str, float]:
+        buckets: Dict[str, List[float]] = defaultdict(list)
+        for att in att_list:
+            for k, v in backfill_sub_scores_from_attempt(att).items():
+                buckets[k].append(float(v))
+        return {k: round(sum(vals) / len(vals), 1) for k, vals in buckets.items() if vals}
+
+    def _agg_cats(att_list: List[Dict[str, Any]]) -> Dict[str, float]:
+        cats = ("content", "delivery", "communication", "voice", "confidence", "structure")
+        out: Dict[str, float] = {}
+        for c in cats:
+            vals = [float(att[f"{c}_score"]) for att in att_list if att.get(f"{c}_score") is not None]
+            if vals:
+                out[c] = round(sum(vals) / len(vals), 1)
+        return out
+
+    curr_subs = _agg_subs(curr_attempts)
+    prev_subs = _agg_subs(prev_attempts) if prev_attempts else {}
+    sub_deltas = (
+        {k: round(curr_subs[k] - prev_subs[k], 1) for k in curr_subs if k in prev_subs}
+        if prev_subs
+        else {}
+    )
+
+    curr_cats = _agg_cats(curr_attempts)
+    prev_cats = _agg_cats(prev_attempts) if prev_attempts else {}
+    cat_deltas = (
+        {k: round(curr_cats[k] - prev_cats[k], 1) for k in curr_cats if k in prev_cats}
+        if prev_cats
+        else {}
+    )
+
+    return {
+        "sub_score_averages": curr_subs,
+        "previous_sub_score_averages": prev_subs,
+        "sub_score_deltas": sub_deltas,
+        "category_averages": curr_cats,
+        "category_deltas": cat_deltas,
+        "latest_completed_session_id": latest_completed_session_id,
+    }
 
 
 def generate_score_history(attempts: List[Dict], days: int = 30) -> List[Dict[str, Any]]:

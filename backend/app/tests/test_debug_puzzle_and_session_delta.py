@@ -574,3 +574,58 @@ def test_feature2_dashboard_radial_web_updates_per_completion_and_shows_latest_d
     assert d3["previous_sub_score_averages"]["semantic_alignment"] == 70.0
     assert d3["sub_score_deltas"]["semantic_alignment"] == -10.0
     assert d3["sub_score_deltas"]["move_optimality"] == -6.7
+
+
+def test_feature2_first_time_aptitude_spokes_in_s2_do_not_emit_spurious_deltas(
+    authed_client, monkeypatch
+):
+    """When S1 is verbal-only (22 keys) and S2 introduces aptitude (26 keys), aptitude keys must NOT emit deltas."""
+    client, _ = authed_client
+    s1 = {
+        "id": "sess-v1",
+        "domain": "software_engineering",
+        "status": "completed",
+        "total_questions": 1,
+        "completed_questions": 1,
+        "avg_final_score": 70.0,
+        "created_at": "2026-12-01T10:00:00Z",
+        "completed_at": "2026-12-01T10:10:00Z",
+    }
+    s2 = {
+        "id": "sess-v2",
+        "domain": "software_engineering",
+        "status": "completed",
+        "total_questions": 1,
+        "completed_questions": 1,
+        "avg_final_score": 85.0,
+        "created_at": "2026-12-01T12:00:00Z",
+        "completed_at": "2026-12-01T12:10:00Z",
+    }
+    attempts = [
+        _make_attempt(2, "sess-v2", "2026-12-01T12:05:00Z", 80.0, aptitude_score=92.0),
+        _make_attempt(1, "sess-v1", "2026-12-01T10:05:00Z", 70.0, aptitude_score=None),
+    ]
+    monkeypatch.setattr(
+        "app.api.dashboard.get_dashboard_stats",
+        AsyncMock(
+            return_value={
+                "total_attempts": 2,
+                "total_sessions": 2,
+                "average_score": 75.0,
+                "best_score": 80.0,
+                "score_trend": "improving",
+                "practice_streak": 1,
+                "strengths": [],
+                "weaknesses": [],
+                "recent_sessions": [s2, s1],
+            }
+        ),
+    )
+    monkeypatch.setattr("app.api.dashboard.get_user_attempts", AsyncMock(return_value=attempts))
+
+    resp = client.get("/api/v1/dashboard/overview")
+    assert resp.status_code == 200
+    d = resp.json()
+    assert d["sub_score_averages"]["move_optimality"] == 92.0
+    assert "move_optimality" not in d["sub_score_deltas"]
+    assert d["sub_score_deltas"]["semantic_alignment"] == 5.0

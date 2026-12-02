@@ -142,19 +142,25 @@ async def update_session(
         return {"error": str(e)}
 
 
+def is_attempt_skipped(attempt: Dict[str, Any]) -> bool:
+    """Return True when an attempt was skipped (via transcript=='SKIPPED' or is_skipped flag)."""
+    return bool(attempt.get("is_skipped", False)) or str(attempt.get("transcript") or "").strip().upper() == "SKIPPED"
+
+
 async def increment_session_progress(session_id: str) -> None:
     """Update completed question count based on actual attempts."""
     try:
         # Get actual count of attempts to ensure accuracy
         attempts = await get_session_attempts(session_id)
         
-        # Count UNIQUE completed question IDs to handle retries correctly
-        unique_question_ids = set()
+        # Count UNIQUE completed question slots to handle retries & virtual question_id=None
+        unique_slots = set()
         for attempt in attempts:
-            if attempt.get("question_id"):
-                unique_question_ids.add(attempt["question_id"])
+            slot = attempt.get("question_order") or attempt.get("question_id") or attempt.get("id")
+            if slot is not None:
+                unique_slots.add(slot)
         
-        count = len(unique_question_ids)
+        count = len(unique_slots)
         
         session = await get_session_by_id(session_id)
         if session:
@@ -181,7 +187,7 @@ async def complete_session(session_id: str) -> Dict[str, Any]:
         attempts = await get_session_attempts(session_id)
         
         # Filter only scored attempts (not skipped)
-        scored_attempts = [a for a in attempts if not a.get("is_skipped", False)]
+        scored_attempts = [a for a in attempts if not is_attempt_skipped(a)]
         
         if not scored_attempts:
             # No scored attempts, just mark as completed
@@ -195,16 +201,17 @@ async def complete_session(session_id: str) -> Dict[str, Any]:
             values = [a.get(field, 0) or 0 for a in scored_attempts]
             return round(sum(values) / len(values), 2) if values else 0
         
-        # Count UNIQUE question IDs to handle retries correctly
-        unique_question_ids = set()
+        # Count UNIQUE question slots to handle retries & virtual question_id=None
+        unique_slots = set()
         for attempt in attempts:
-            if attempt.get("question_id"):
-                unique_question_ids.add(attempt["question_id"])
+            slot = attempt.get("question_order") or attempt.get("question_id") or attempt.get("id")
+            if slot is not None:
+                unique_slots.add(slot)
         
         # Get total questions to cap the completed count
         session = await get_session_by_id(session_id)
         total_questions = session.get("total_questions", 10) if session else 10
-        completed_count = min(len(unique_question_ids), total_questions)
+        completed_count = min(len(unique_slots), total_questions)
         
         updates = {
             "status": "completed",
@@ -522,7 +529,7 @@ async def update_user_profile(user_id: str, updates: Dict[str, Any]) -> Dict[str
 async def update_user_stats(user_id: str) -> None:
     """Update user aggregate statistics based on all attempts."""
     try:
-        attempts = await get_user_attempts(user_id, limit=1000)
+        attempts = [a for a in (await get_user_attempts(user_id, limit=1000)) if not is_attempt_skipped(a)]
         
         if not attempts:
             return
@@ -617,7 +624,8 @@ async def get_dashboard_stats(user_id: str) -> Dict[str, Any]:
             "score_trend": trend,
             "strengths": strengths,
             "weaknesses": weaknesses,
-            "recent_sessions": sessions[:5]
+            "recent_sessions": sessions[:5],
+            "all_sessions": sessions,
         }
     except Exception as e:
         logger.error(f"Failed to get dashboard stats: {e}")

@@ -251,6 +251,11 @@ class DashboardResponse(BaseModel):
     recent_sessions: List[SessionSummary] = Field(default=[], description="Recent practice sessions")
     score_history: List[Dict[str, Any]] = Field(default=[], description="Score over time for charts")
     sub_score_averages: Dict[str, float] = Field(default_factory=dict, description="Average sub-criterion scores across attempts")
+    previous_sub_score_averages: Dict[str, float] = Field(default_factory=dict, description="Cumulative sub-criterion averages prior to latest completed session")
+    sub_score_deltas: Dict[str, float] = Field(default_factory=dict, description="Latest completed session +/- delta per sub-criterion")
+    category_averages: Dict[str, float] = Field(default_factory=dict, description="Average 6-pillar category scores")
+    category_deltas: Dict[str, float] = Field(default_factory=dict, description="Latest completed session +/- delta per 6-pillar category")
+    latest_completed_session_id: Optional[str] = Field(default=None, description="ID of the most recently completed session")
 
 
 class ProgressChartData(BaseModel):
