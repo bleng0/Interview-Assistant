@@ -5,6 +5,7 @@ import TowerOfHanoiGame from "./TowerOfHanoiGame";
 import GeoSudokuGame from "./GeoSudokuGame";
 import PipeConnectGame from "./PipeConnectGame";
 import PatternMemoryGame from "./PatternMemoryGame";
+import { resolvePuzzleSeed, resolvePuzzleType } from "./puzzleResolver";
 import { PuzzleDifficulty, PuzzleTelemetry, PuzzleType } from "./types";
 import { AudioFeedbackResponse, Question, submitAptitudeAttempt } from "../../api/apiClient";
 
@@ -33,8 +34,10 @@ export const AptitudeArena: React.FC<AptitudeArenaProps> = ({
   onBack,
   harnessMode = false,
 }) => {
-  const puzzleType: PuzzleType = (question.puzzle_type as PuzzleType) || "eight_puzzle";
-  const seed = question.puzzle_seed ?? 42;
+  const puzzleType: PuzzleType = resolvePuzzleType(question) || "eight_puzzle";
+  const seed = harnessMode
+    ? question.puzzle_seed ?? 42
+    : resolvePuzzleSeed(question, sessionId);
   const difficulty: PuzzleDifficulty =
     question.difficulty === "easy" || question.difficulty === "hard" ? question.difficulty : "medium";
   const timeLimit = question.time_limit_seconds ?? 180;
@@ -160,9 +163,16 @@ export const AptitudeArena: React.FC<AptitudeArenaProps> = ({
           <span className="text-xs font-semibold text-slate-300">
             Q{questionIndex + 1} / {totalQuestions}
           </span>
-          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-cyan-950 text-cyan-300 border border-cyan-800">
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-cyan-950 text-cyan-300 border border-cyan-800 shrink-0">
             <Sparkles className="w-3 h-3" /> Interactive Aptitude
           </span>
+          <p
+            data-testid="arena-question-text"
+            className="hidden md:block truncate max-w-[36vw] text-xs text-slate-300"
+            title={question.question}
+          >
+            {question.question}
+          </p>
         </div>
 
         <div className="flex items-center gap-4 text-xs">

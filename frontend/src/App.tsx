@@ -10,6 +10,7 @@ import AuthForms from "./components/AuthForms";
 import Dashboard from "./components/Dashboard";
 import Recorder from "./components/Recorder";
 import AptitudeArena from "./components/aptitude/AptitudeArena";
+import { resolvePuzzleType, VIRTUAL_APTITUDE_FALLBACKS } from "./components/aptitude/puzzleResolver";
 import FeedbackCard from "./components/FeedbackCard";
 import InterviewSummary from "./components/InterviewSummary";
 import AdminUpload from "./components/AdminUpload";
@@ -966,16 +967,22 @@ function AppContent() {
 
       // Map session questions to SmartQuestion format
       const smartQuestions: SmartQuestion[] = session.questions.map(
-        (q: any) => ({
-          id: q.id,
-          question: q.question,
-          ideal_answer: q.ideal_answer || "",
-          category: q.category || "general",
-          domain: session.domain,
-          difficulty: q.difficulty || "medium",
-          keywords: [],
-          time_limit_seconds: 120,
-        }),
+        (q: any) => {
+          const resolvedPt = resolvePuzzleType(q);
+          return {
+            id: q.id,
+            question: q.question,
+            ideal_answer: q.ideal_answer || "",
+            category: resolvedPt ? "aptitude" : q.category || "general",
+            domain: session.domain,
+            difficulty: q.difficulty || "medium",
+            keywords: q.keywords || [],
+            time_limit_seconds: q.time_limit_seconds || 120,
+            question_type: resolvedPt ? "aptitude" : q.question_type,
+            puzzle_type: resolvedPt ?? undefined,
+            puzzle_seed: q.puzzle_seed,
+          };
+        },
       );
 
       setQuestions(smartQuestions);
@@ -1276,23 +1283,27 @@ function AppContent() {
   const [showCustomUploadModal, setShowCustomUploadModal] = useState(false);
 
   const ensureSessionHasAptitudeQuestion = (list: SmartQuestion[]): SmartQuestion[] => {
-    if (list.some((q) => q.category === "aptitude" || Boolean(q.puzzle_type))) {
-      return list;
+    const normalized = list.map((q) => {
+      const pt = resolvePuzzleType(q);
+      if (q.category === "aptitude" || pt) {
+        return {
+          ...q,
+          category: "aptitude",
+          question_type: "aptitude" as const,
+          puzzle_type: pt || "eight_puzzle",
+        };
+      }
+      return q;
+    });
+    if (normalized.some((q) => q.category === "aptitude" || Boolean(q.puzzle_type))) {
+      return normalized;
     }
+    const pick = VIRTUAL_APTITUDE_FALLBACKS[Math.floor(Math.random() * VIRTUAL_APTITUDE_FALLBACKS.length)];
     const virtualAptitude: SmartQuestion = {
-      id: -101,
-      question: "Interactive Spatial Search (8-Puzzle): Slide the numbered tiles into the Goal State in as few moves as possible.",
-      ideal_answer: "Solve the 8-puzzle using minimal state-space transitions.",
-      category: "aptitude",
-      domain: "general",
-      difficulty: "medium",
-      keywords: ["puzzle:eight_puzzle", "spatial", "planning"],
-      time_limit_seconds: 180,
-      question_type: "aptitude",
-      puzzle_type: "eight_puzzle",
+      ...pick,
       puzzle_seed: Math.floor(Math.random() * 900000) + 100,
     };
-    return [...list, virtualAptitude];
+    return [...normalized, virtualAptitude];
   };
 
   const handleQuestionsLoaded = (loadedQuestions: Question[]) => {
