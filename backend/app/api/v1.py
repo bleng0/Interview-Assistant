@@ -403,17 +403,6 @@ async def get_random_questions(
     all_selected = selected_behavioral + selected_technical
     random.shuffle(all_selected)
     
-    # Convert to response format
-    questions = [
-        Question(
-            id=q["id"],
-            question=q["question"],
-            ideal_answer=q["ideal_answer"],
-            category=q.get("category", "General")
-        )
-        for q in all_selected
-    ]
-    
     from app.services.intelligent_question_engine import ensure_minimum_aptitude_questions
     all_selected = ensure_minimum_aptitude_questions(all_selected, total_target=len(all_selected) or 5)
 
@@ -1633,20 +1622,8 @@ async def create_new_session(request: CreateSessionRequest, user: dict = Depends
         if session.get("error"):
             raise HTTPException(status_code=500, detail=session["error"])
         
-        # Format questions for response
-        questions = [
-            {
-                "id": q.question_id,
-                "question": q.question_text,
-                "ideal_answer": q.ideal_answer,
-                "category": q.category,
-                "domain": q.domain,
-                "difficulty": q.difficulty,
-                "keywords": q.keywords,
-                "time_limit_seconds": q.time_limit_seconds
-            }
-            for q in selection_result.questions
-        ]
+        # Format questions for response (preserving question_type, puzzle_type, puzzle_seed)
+        questions = [q.to_dict() for q in selection_result.questions]
         
         logger.info(f"Created session {session['id']} with {len(questions)} questions")
         
@@ -1688,45 +1665,63 @@ async def get_session(
     attempts = await get_session_attempts(session_id)
     
     # Process attempts to get unique questions (latest attempt only)
-    # This prevents "Question repeated in history" issue
-    attempts_by_question = {}
+    # Key by question_order when present so virtual aptitude attempts (question_id=None) are never dropped
+    attempts_by_slot = {}
     for attempt in attempts:
-        q_id = attempt.get("question_id")
-        if q_id:
-            # We want the latest attempt. The attempts are ordered by question_order then created_at? 
-            # get_session_attempts orders by question_order. 
-            # If multiple attempts for same question, we need to pick the one with highest ID or created_at
-            # Assuming typically later attempts have higher IDs or appear later if sorted by time
-            # For now, let's keep the last one encountered if they are sorted by time (which they should be)
-            # Actually get_session_attempts orders by question_order.
-            if q_id not in attempts_by_question:
-                 attempts_by_question[q_id] = attempt
-            else:
-                # Compare created_at to be sure
-                curr_date = attempts_by_question[q_id].get("created_at")
-                new_date = attempt.get("created_at")
-                if new_date and curr_date and new_date > curr_date:
-                    attempts_by_question[q_id] = attempt
-                elif attempt.get("id") > attempts_by_question[q_id].get("id"):
-                     attempts_by_question[q_id] = attempt
-    
-    unique_attempts = list(attempts_by_question.values())
+        slot_key = (
+            f"order:{attempt['question_order']}"
+            if attempt.get("question_order") is not None
+            else (
+                f"qid:{attempt['question_id']}"
+                if attempt.get("question_id") is not None
+                else f"id:{attempt.get('id')}"
+            )
+        )
+        if slot_key not in attempts_by_slot:
+            attempts_by_slot[slot_key] = attempt
+        else:
+            curr_date = attempts_by_slot[slot_key].get("created_at")
+            new_date = attempt.get("created_at")
+            if new_date and curr_date and new_date > curr_date:
+                attempts_by_slot[slot_key] = attempt
+            elif (attempt.get("id") or 0) > (attempts_by_slot[slot_key].get("id") or 0):
+                attempts_by_slot[slot_key] = attempt
+
+    unique_attempts = list(attempts_by_slot.values())
     unique_attempts.sort(key=lambda x: x.get("question_order", 0))
 
-    # Fetch questions for this session
-    # The frontend expects 'questions' array in the session object
+    # Fetch questions for this session (supporting both positive DB IDs and virtual negative IDs -101..-105)
+    from app.services.intelligent_question_engine import (
+        resolve_puzzle_type,
+        get_virtual_aptitude_by_id,
+    )
     if session.get("question_ids"):
         try:
-            supabase = get_supabase()
-            result = supabase.table("questions").select("*").in_("id", session["question_ids"]).execute()
-            
-            # Sort questions to match the order in question_ids
-            fetched_questions = {q["id"]: q for q in (result.data or [])}
-            session["questions"] = [
-                fetched_questions[qid] 
-                for qid in session["question_ids"] 
-                if qid in fetched_questions
-            ]
+            positive_ids = [qid for qid in session["question_ids"] if isinstance(qid, int) and qid > 0]
+            fetched_questions = {}
+            if positive_ids:
+                supabase = get_supabase()
+                result = supabase.table("questions").select("*").in_("id", positive_ids).execute()
+                fetched_questions = {q["id"]: dict(q) for q in (result.data or [])}
+
+            reconstructed = []
+            for qid in session["question_ids"]:
+                if qid in fetched_questions:
+                    qd = fetched_questions[qid]
+                    pt = resolve_puzzle_type(qd)
+                    if qd.get("category") == "aptitude" or pt:
+                        qd["category"] = "aptitude"
+                        qd["question_type"] = "aptitude"
+                        qd["puzzle_type"] = pt or "eight_puzzle"
+                        qd["puzzle_seed"] = qd.get("puzzle_seed") or random.randint(100, 999999)
+                    else:
+                        qd.setdefault("question_type", "verbal")
+                    reconstructed.append(qd)
+                elif isinstance(qid, int) and qid < 0:
+                    virt = get_virtual_aptitude_by_id(qid)
+                    if virt:
+                        reconstructed.append(virt)
+            session["questions"] = reconstructed
         except Exception as e:
             logger.error(f"Failed to fetch questions for session {session_id}: {e}")
             session["questions"] = []

@@ -137,17 +137,35 @@ class QuestionScore:
     
     # Selection rationale
     selection_reasons: List[str] = field(default_factory=list)
+
+    # Interactive aptitude metadata
+    question_type: str = "verbal"
+    puzzle_type: Optional[str] = None
+    puzzle_seed: Optional[int] = None
     
     def to_dict(self) -> Dict[str, Any]:
+        resolved_puzzle = self.puzzle_type or resolve_puzzle_type(
+            {
+                "id": self.question_id,
+                "question": self.question_text,
+                "category": self.category,
+                "keywords": self.keywords,
+                "puzzle_type": self.puzzle_type,
+            }
+        )
+        is_aptitude = self.category == "aptitude" or resolved_puzzle is not None
         return {
             "id": self.question_id,
             "question": self.question_text,
-            "category": self.category,
+            "category": "aptitude" if is_aptitude else self.category,
             "domain": self.domain,
             "difficulty": self.difficulty,
             "keywords": self.keywords,
             "ideal_answer": self.ideal_answer,
             "time_limit_seconds": self.time_limit_seconds,
+            "question_type": "aptitude" if is_aptitude else self.question_type,
+            "puzzle_type": resolved_puzzle if is_aptitude else None,
+            "puzzle_seed": (self.puzzle_seed or random.randint(100, 999999)) if is_aptitude else None,
             "selection_score": round(self.total_score, 2),
             "selection_reasons": self.selection_reasons
         }
@@ -422,6 +440,15 @@ def score_question_for_user(
     )
     
     q_score.selection_reasons = reasons
+
+    resolved_puzzle = resolve_puzzle_type(question)
+    if q_score.category == "aptitude" or resolved_puzzle:
+        q_score.category = "aptitude"
+        q_score.question_type = "aptitude"
+        q_score.puzzle_type = resolved_puzzle or "eight_puzzle"
+        q_score.puzzle_seed = question.get("puzzle_seed") or random.randint(100, 999999)
+    else:
+        q_score.question_type = "verbal"
     
     return q_score
 
@@ -839,13 +866,81 @@ _VIRTUAL_APTITUDE_POOL: List[Dict[str, Any]] = [
 ]
 
 
-def _extract_puzzle_type(q: Dict[str, Any]) -> Optional[str]:
-    if q.get("puzzle_type"):
-        return str(q["puzzle_type"])
-    for kw in q.get("keywords") or []:
+VALID_PUZZLE_TYPES = (
+    "eight_puzzle",
+    "tower_of_hanoi",
+    "geo_sudoku",
+    "pipe_connect",
+    "pattern_memory",
+)
+
+VIRTUAL_ID_TO_PUZZLE: Dict[int, str] = {
+    -101: "eight_puzzle",
+    -102: "tower_of_hanoi",
+    -103: "geo_sudoku",
+    -104: "pipe_connect",
+    -105: "pattern_memory",
+}
+
+
+def resolve_puzzle_type(q: Any) -> Optional[str]:
+    """Canonical 4-tier puzzle resolver: puzzle_type -> keywords -> virtual ID -> question text."""
+    if isinstance(q, QuestionScore):
+        raw_pt = q.puzzle_type
+        keywords = q.keywords or []
+        qid = q.question_id
+        text = q.question_text or ""
+    elif isinstance(q, dict):
+        raw_pt = q.get("puzzle_type")
+        keywords = q.get("keywords") or []
+        qid = q.get("id") if q.get("id") is not None else q.get("question_id")
+        text = q.get("question") or q.get("question_text") or ""
+    else:
+        return None
+
+    # Tier 1: explicit puzzle_type
+    if isinstance(raw_pt, str) and raw_pt.strip() in VALID_PUZZLE_TYPES:
+        return raw_pt.strip()
+
+    # Tier 2: keywords tag puzzle:<type>
+    for kw in keywords:
         if isinstance(kw, str) and kw.startswith("puzzle:"):
-            return kw.split("puzzle:", 1)[1].strip()
+            candidate = kw.split("puzzle:", 1)[1].strip()
+            if candidate in VALID_PUZZLE_TYPES:
+                return candidate
+
+    # Tier 3: virtual negative ID
+    if isinstance(qid, int) and qid in VIRTUAL_ID_TO_PUZZLE:
+        return VIRTUAL_ID_TO_PUZZLE[qid]
+
+    # Tier 4: deterministic text match
+    lower = str(text).lower()
+    if "tower of hanoi" in lower:
+        return "tower_of_hanoi"
+    if "geo-sudoku" in lower or "sudoku" in lower:
+        return "geo_sudoku"
+    if "pipe connect" in lower or "conduit" in lower:
+        return "pipe_connect"
+    if "pattern matrix" in lower or "pattern memory" in lower or "working memory" in lower:
+        return "pattern_memory"
+    if "8-puzzle" in lower or "eight puzzle" in lower or "sliding" in lower:
+        return "eight_puzzle"
+
     return None
+
+
+def get_virtual_aptitude_by_id(qid: int) -> Optional[Dict[str, Any]]:
+    """Return a copy of the virtual aptitude question dict for negative IDs (-101..-105)."""
+    for item in _VIRTUAL_APTITUDE_POOL:
+        if item["id"] == qid:
+            d = dict(item)
+            d["puzzle_seed"] = random.randint(100, 999999)
+            return d
+    return None
+
+
+def _extract_puzzle_type(q: Dict[str, Any]) -> Optional[str]:
+    return resolve_puzzle_type(q)
 
 
 def ensure_minimum_aptitude_questions(
@@ -863,6 +958,7 @@ def ensure_minimum_aptitude_questions(
     def _to_item(d: Dict[str, Any]) -> Any:
         if not is_qs:
             return d
+        resolved = resolve_puzzle_type(d) or "eight_puzzle"
         return QuestionScore(
             question_id=d["id"],
             question_text=d["question"],
@@ -874,6 +970,9 @@ def ensure_minimum_aptitude_questions(
             time_limit_seconds=d.get("time_limit_seconds", 180),
             total_score=95.0,
             selection_reasons=["Guaranteed interactive aptitude puzzle"],
+            question_type="aptitude",
+            puzzle_type=resolved,
+            puzzle_seed=d.get("puzzle_seed") or random.randint(100, 999999),
         )
 
     out = list(questions)
