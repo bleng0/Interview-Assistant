@@ -54,9 +54,19 @@ curl.exe -s http://localhost:8000/api/v1/health
 
 ## Frontend Deploy (Phase 3)
 
+- **S3 Bucket:** `maida-frontend-137687463510` (`ap-southeast-2`, Block Public Access ON, OAC `ECLNORMX7A1OV`)
+- **CloudFront Distribution:** `E6AG6Q7OCLJZQ` (`https://d6yiix7jx183c.cloudfront.net`, `PriceClass_200`, WAF off, logging off)
+- **CloudFront Function:** `maida-spa-rewrite` (`deploy/cloudfront-spa-rewrite.js`)
+
 ```powershell
-.\deploy\deploy-frontend.ps1 -Bucket <bucket-name> -DistributionId <dist-id>
+.\deploy\deploy-frontend.ps1 -Bucket maida-frontend-137687463510 -DistributionId E6AG6Q7OCLJZQ
 ```
+
+## Monitoring (Phase 5)
+
+- **Log Group:** `/maida/backend` (`ap-southeast-2`, 7-day retention)
+- **SNS Topic:** `maida-alerts` (`arn:aws:sns:ap-southeast-2:137687463510:maida-alerts`)
+- **CloudWatch Alarms:** `maida-cpu-high` (`CPUUtilization > 80%`, 2 × 5m), `maida-status-failed` (`StatusCheckFailed >= 1`, 2 × 1m)
 
 ## Between Demos (Stop / Start)
 
@@ -78,3 +88,54 @@ aws ec2 start-instances --region ap-southeast-2 --instance-ids <IID>
 |---|---|---|
 | Phase 0 | Account setup, CLI login, `maida-demo` budget | \$0.00 |
 | Phase 1 | Local Dockerisation & tests on `aws-deploy` | \$0.00 |
+| Phase 2 | EC2 `t3.small` + EIP + 20 GB `gp3` + `maida-nightly-stop` | < \$0.05 |
+| Phase 3 | S3 `maida-frontend-137687463510` + CloudFront `E6AG6Q7OCLJZQ` | \$0.00 |
+| Phase 4 | Backend `CORS_ORIGINS` updated via SSM | \$0.00 |
+| Phase 5 | 7-day log retention + SNS `maida-alerts` + 2 CloudWatch alarms | \$0.00 |
+
+---
+
+## Full Redeploy Runbook (After Pushing Code Changes)
+
+Use this runbook whenever new commits have been pushed to `aws-deploy` / `main` and you want to update both the S3/CloudFront frontend and the EC2 FastAPI backend.
+
+### 1. Build and Deploy the Frontend (S3 + CloudFront)
+
+```powershell
+cd frontend
+npm run build
+cd ..
+
+aws s3 sync frontend/dist s3://maida-frontend-137687463510 --delete --exclude index.html --cache-control "public,max-age=31536000,immutable" --region ap-southeast-2
+aws s3 cp frontend/dist/index.html s3://maida-frontend-137687463510/index.html --cache-control "no-cache" --region ap-southeast-2
+aws cloudfront create-invalidation --distribution-id E6AG6Q7OCLJZQ --paths "/index.html"
+```
+
+### 2. Start EC2 (if stopped) and Redeploy the Backend via SSM
+
+```powershell
+# Start EC2 and wait until running
+aws ec2 start-instances --region ap-southeast-2 --instance-ids i-0eaf486fa5dc1501f
+aws ec2 wait instance-running --region ap-southeast-2 --instance-ids i-0eaf486fa5dc1501f
+
+# Confirm SSM agent is Online
+aws ssm describe-instance-information --region ap-southeast-2 --filters Key=InstanceIds,Values=i-0eaf486fa5dc1501f --query "InstanceInformationList[0].PingStatus" --output text
+
+# Pull latest aws-deploy, rebuild Docker image, restart container, and poll /api/v1/health
+aws ssm send-command --region ap-southeast-2 --instance-ids i-0eaf486fa5dc1501f --document-name AWS-RunShellScript --parameters 'commands=["cd /opt/maida/app && sudo git fetch origin aws-deploy && sudo git reset --hard origin/aws-deploy && sudo docker build -f backend/Dockerfile -t maida-backend . && (sudo docker rm -f maida || true) && sudo docker run -d --name maida --restart unless-stopped --env-file /opt/maida/backend.env -p 8000:8000 --log-driver awslogs --log-opt awslogs-region=ap-southeast-2 --log-opt awslogs-group=/maida/backend --log-opt awslogs-create-group=true maida-backend && for i in $(seq 1 30); do curl -sf http://localhost:8000/api/v1/health && exit 0; sleep 2; done; exit 1"]' --query "Command.CommandId" --output text
+```
+
+### 3. Verify Live CloudFront Endpoints
+
+```powershell
+curl.exe -s -I https://d6yiix7jx183c.cloudfront.net
+curl.exe -s https://d6yiix7jx183c.cloudfront.net/api/v1/health
+curl.exe -s -I https://d6yiix7jx183c.cloudfront.net/history
+```
+
+### 4. Stop EC2 After Demo / Presentation
+
+```powershell
+aws ec2 stop-instances --region ap-southeast-2 --instance-ids i-0eaf486fa5dc1501f
+```
+
