@@ -1607,7 +1607,7 @@ function AppContent() {
 
       const sessionData = await sessionResponse.json();
       setSessionId(sessionData.session_id);
-      setQuestions(sessionData.questions);
+      setQuestions(ensureSessionHasAptitudeQuestion(sessionData.questions));
       setQuestionMetadata({
         category_distribution: sessionData.category_distribution,
         difficulty_distribution: sessionData.difficulty_distribution,
@@ -1628,7 +1628,7 @@ function AppContent() {
           [],
           sessionName || undefined,
         );
-        setQuestions(result.questions);
+        setQuestions(ensureSessionHasAptitudeQuestion(result.questions));
         setQuestionMetadata(result);
         setCurrentQuestionIndex(0);
         setCompletedQuestions([]);
@@ -1641,7 +1641,7 @@ function AppContent() {
             }&behavioral_count=5&technical_count=5`,
           );
           const data = await response.json();
-          setQuestions(data.questions);
+          setQuestions(ensureSessionHasAptitudeQuestion(data.questions));
           setPhase("questions");
         } catch {
           alert("Failed to load questions. Please try again.");
