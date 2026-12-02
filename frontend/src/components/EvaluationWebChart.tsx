@@ -14,8 +14,11 @@ import {
 export interface EvaluationWebChartProps {
   scores: Record<string, number | undefined | null>;
   subScores?: SubScoresMap;
-  variant?: "verbal" | "aptitude" | "combined";
+  previousSubScores?: SubScoresMap;
+  subScoreDeltas?: SubScoresMap;
+  variant?: "verbal" | "aptitude" | "combined" | "auto";
   title?: string;
+  subtitle?: string;
   compact?: boolean;
 }
 
@@ -50,8 +53,11 @@ function describeArc(cx: number, cy: number, r: number, startRad: number, endRad
 export const EvaluationWebChart: React.FC<EvaluationWebChartProps> = ({
   scores,
   subScores,
-  variant = "verbal",
+  previousSubScores,
+  subScoreDeltas,
+  variant = "auto",
   title,
+  subtitle,
   compact = false,
 }) => {
   const [activeSector, setActiveSector] = useState<EvaluationSectorKey | "all">("all");
@@ -62,11 +68,21 @@ export const EvaluationWebChart: React.FC<EvaluationWebChartProps> = ({
     [scores, subScores]
   );
 
+  const resolvedVariant: "verbal" | "aptitude" | "combined" = useMemo(() => {
+    if (variant !== "auto") return variant;
+    const hasAptitude =
+      subScores &&
+      APTITUDE_8_SPOKE_META.some(
+        (m) => subScores[m.key] !== undefined && subScores[m.key] !== null
+      );
+    return hasAptitude ? "combined" : "verbal";
+  }, [variant, subScores]);
+
   const activeMetas: SubCriterionMeta[] = useMemo(() => {
-    if (variant === "aptitude") return APTITUDE_8_SPOKE_META;
-    if (variant === "combined") return ALL_26_SUB_CRITERIA_META;
+    if (resolvedVariant === "aptitude") return APTITUDE_8_SPOKE_META;
+    if (resolvedVariant === "combined") return ALL_26_SUB_CRITERIA_META;
     return VERBAL_SUB_CRITERIA_META;
-  }, [variant]);
+  }, [resolvedVariant]);
 
   const visibleSectors = useMemo(() => {
     const present = new Set(activeMetas.map((m) => m.sector));
@@ -135,6 +151,22 @@ export const EvaluationWebChart: React.FC<EvaluationWebChartProps> = ({
     [spokes]
   );
 
+  const prevPolygonPoints = useMemo(() => {
+    if (!previousSubScores || Object.keys(previousSubScores).length === 0) return null;
+    return spokes
+      .map((s) => {
+        const rawPrev = previousSubScores[s.meta.key];
+        const prevScore =
+          rawPrev !== undefined && rawPrev !== null && Number.isFinite(Number(rawPrev))
+            ? Math.max(0, Math.min(100, Number(rawPrev)))
+            : s.score;
+        const rVal = (prevScore / 100) * radius;
+        const p = polarToCartesian(cx, cy, rVal, s.angleRad);
+        return `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+      })
+      .join(" ");
+  }, [previousSubScores, spokes]);
+
   const sectorArcs = useMemo(() => {
     const n = spokes.length;
     if (n === 0) return [];
@@ -168,7 +200,12 @@ export const EvaluationWebChart: React.FC<EvaluationWebChartProps> = ({
 
   return (
     <div className="w-full flex flex-col gap-3">
-      {title && <h3 className="text-sm font-semibold text-slate-200">{title}</h3>}
+      {(title || subtitle) && (
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          {title && <h3 className="text-sm font-semibold text-slate-200">{title}</h3>}
+          {subtitle && <span className="text-xs text-slate-400">{subtitle}</span>}
+        </div>
+      )}
 
       {/* Sector Filter Pills */}
       <div className="flex flex-wrap items-center gap-1.5">
@@ -257,6 +294,19 @@ export const EvaluationWebChart: React.FC<EvaluationWebChartProps> = ({
             );
           })}
 
+          {/* Previous Session Comparison Polygon (if provided) */}
+          {prevPolygonPoints && (
+            <polygon
+              data-testid="evaluation-web-prev-polygon"
+              points={prevPolygonPoints}
+              fill="none"
+              stroke="rgba(148, 163, 184, 0.55)"
+              strokeWidth={1.5}
+              strokeDasharray="4 4"
+              strokeLinejoin="round"
+            />
+          )}
+
           {/* Score Polygon */}
           <polygon
             data-testid="evaluation-web-polygon"
@@ -329,16 +379,34 @@ export const EvaluationWebChart: React.FC<EvaluationWebChartProps> = ({
       {/* Compact Sub-Criteria Breakdown Grid */}
       {!compact && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 max-h-32 overflow-y-auto pr-1">
-          {filteredSpokes.map((s) => (
-            <div
-              key={s.meta.key}
-              data-testid={`subscore-row-${s.meta.key}`}
-              className="flex items-center justify-between rounded-md border border-slate-800 bg-slate-900/60 px-2.5 py-1 text-xs"
-            >
-              <span className="truncate text-slate-300">{s.meta.shortLabel}</span>
-              <span className="font-semibold text-slate-100 ml-2">{Math.round(s.score)}</span>
-            </div>
-          ))}
+          {filteredSpokes.map((s) => {
+            const rawDelta = subScoreDeltas?.[s.meta.key];
+            const hasDelta = rawDelta !== undefined && rawDelta !== null && Number.isFinite(Number(rawDelta));
+            const delta = hasDelta ? Number(rawDelta) : 0;
+            const deltaText = delta > 0 ? `+${delta.toFixed(1)}` : delta.toFixed(1);
+            const deltaCls =
+              delta > 0 ? "text-emerald-400" : delta < 0 ? "text-rose-400" : "text-slate-400";
+            return (
+              <div
+                key={s.meta.key}
+                data-testid={`subscore-row-${s.meta.key}`}
+                className="flex items-center justify-between rounded-md border border-slate-800 bg-slate-900/60 px-2.5 py-1 text-xs"
+              >
+                <span className="truncate text-slate-300">{s.meta.shortLabel}</span>
+                <span className="flex items-center gap-1.5 ml-2 shrink-0">
+                  <span className="font-semibold text-slate-100">{Math.round(s.score)}</span>
+                  {hasDelta && (
+                    <span
+                      data-testid={`web-delta-${s.meta.key}`}
+                      className={`text-[10px] font-semibold ${deltaCls}`}
+                    >
+                      {deltaText}
+                    </span>
+                  )}
+                </span>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

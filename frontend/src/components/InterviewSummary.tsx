@@ -12,8 +12,9 @@
  * Author: AI Assistant
  */
 
-import React, { useState } from "react";
-import { AudioFeedbackResponse } from "../api/apiClient";
+import React, { useEffect, useState } from "react";
+import { AudioFeedbackResponse, DashboardResponse, getDashboard } from "../api/apiClient";
+import EvaluationWebChart from "./EvaluationWebChart";
 import {
   TrendingUp,
   BarChart3,
@@ -78,9 +79,27 @@ const AnimatedScore: React.FC<{ value: number; color: string }> = ({
 const InterviewSummary: React.FC<InterviewSummaryProps> = ({
   sessionHistory,
   onClose,
+  sessionId,
 }) => {
   const [expandedQuestion, setExpandedQuestion] = useState<number | null>(null);
   const [downloadingPDF, setDownloadingPDF] = useState(false);
+  const [dashboardSnapshot, setDashboardSnapshot] = useState<DashboardResponse | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getDashboard()
+      .then((d) => {
+        if (active) setDashboardSnapshot(d);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [sessionId]);
+
+  const isLatestCompleted = Boolean(
+    sessionId && dashboardSnapshot?.latest_completed_session_id === sessionId
+  );
   const [isDarkMode, setIsDarkMode] = useState(() => {
     if (typeof window !== "undefined") {
       return document.documentElement.classList.contains("dark");
@@ -693,6 +712,52 @@ const InterviewSummary: React.FC<InterviewSummaryProps> = ({
               </div>
             ))}
           </div>
+        </div>
+
+        {/* 26-Criterion Radial Evaluation Web (Updated on Session Completion, +/- for Latest Only) */}
+        <div className="bg-white dark:bg-slate-800 p-4 sm:p-6 lg:p-8 rounded-2xl sm:rounded-3xl shadow-sm border border-stone-100 dark:border-slate-700">
+          <EvaluationWebChart
+            variant="auto"
+            title={
+              isLatestCompleted
+                ? "Updated 26-Criterion Radial Evaluation Web (Latest Completion)"
+                : "Session Radial Evaluation Web"
+            }
+            scores={
+              isLatestCompleted && dashboardSnapshot?.category_averages
+                ? dashboardSnapshot.category_averages
+                : {
+                    content: avgContent,
+                    delivery: avgDelivery,
+                    communication: avgCommunication,
+                    voice: avgVoice,
+                    confidence: avgConfidence,
+                    structure: avgStructure,
+                    final: avgFinal,
+                  }
+            }
+            subScores={
+              isLatestCompleted && dashboardSnapshot?.sub_score_averages
+                ? dashboardSnapshot.sub_score_averages
+                : sessionHistory.reduce<Record<string, number>>((acc, h) => {
+                    const subs = h.scores.sub_scores || {};
+                    for (const [k, v] of Object.entries(subs)) {
+                      acc[k] = acc[k] !== undefined ? (acc[k] + v) / 2 : v;
+                    }
+                    return acc;
+                  }, {})
+            }
+            previousSubScores={
+              isLatestCompleted ? dashboardSnapshot?.previous_sub_score_averages : undefined
+            }
+            subScoreDeltas={
+              isLatestCompleted &&
+              dashboardSnapshot?.sub_score_deltas &&
+              Object.keys(dashboardSnapshot.sub_score_deltas).length > 0
+                ? dashboardSnapshot.sub_score_deltas
+                : undefined
+            }
+          />
         </div>
 
         {/* Trends & Analysis Row */}

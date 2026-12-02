@@ -57,6 +57,7 @@ import {
   getSmartQuestions,
   SmartQuestionsResponse,
   getSession,
+  completeInterviewSession,
   ResumeAnalysisResponse,
 } from "./api/apiClient";
 import { Toaster, toast } from "sonner";
@@ -1788,6 +1789,19 @@ function AppContent() {
     }
   };
 
+  const completedSessionRef = useRef<string | null>(null);
+  const handleFinishAndViewSummary = async () => {
+    if (sessionId && user?.id && completedSessionRef.current !== sessionId) {
+      completedSessionRef.current = sessionId;
+      try {
+        await completeInterviewSession(sessionId, user.id);
+      } catch (e) {
+        console.error("Failed to complete session before summary:", e);
+      }
+    }
+    setView("summary");
+  };
+
   const handleGoToQuestion = (index: number) => {
     setCurrentQuestionIndex(index);
     setSidebarOpen(false); // Close sidebar on mobile
@@ -2893,7 +2907,7 @@ function AppContent() {
                           })
                         : undefined
                     }
-                    onViewSummary={() => setView("summary")}
+                    onViewSummary={handleFinishAndViewSummary}
                     onStartOver={resetInterview}
                     onGoToQuestion={handleGoToQuestion}
                     domain={selectedDomain?.name}

@@ -234,6 +234,11 @@ export interface DashboardResponse {
     final: number;
   }>;
   sub_score_averages?: Record<string, number>;
+  previous_sub_score_averages?: Record<string, number>;
+  sub_score_deltas?: Record<string, number>;
+  category_averages?: Record<string, number>;
+  category_deltas?: Record<string, number>;
+  latest_completed_session_id?: string | null;
 }
 
 // ===========================================
@@ -1018,3 +1023,26 @@ export async function submitAptitudeAttempt(payload: {
   }
   return res.json();
 }
+
+
+export async function completeInterviewSession(
+  sessionId: string,
+  userId: string
+): Promise<void> {
+  const token = await getAuthToken();
+  const res = await fetch(
+    `${API_BASE_URL}/sessions/${encodeURIComponent(sessionId)}/complete?user_id=${encodeURIComponent(userId)}`,
+    {
+      method: "POST",
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`complete_session failed (${res.status})`);
+  }
+}
+
+
+

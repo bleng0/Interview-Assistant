@@ -630,11 +630,14 @@ export default function Dashboard({ onStartPractice, onResumeSession, onReattemp
                 >
                   <h3 className="text-lg font-display font-bold text-stone-800 dark:text-white mb-4 flex items-center gap-2">
                     <BarChart3 className="w-5 h-5 text-primary-500" />
-                    Your 6-Score Profile
+                    26-Criterion Radial Evaluation Web
                   </h3>
                   <ScoreRadarChart
-                    scores={averageScores}
+                    scores={dashboardData.category_averages || averageScores}
                     subScores={dashboardData.sub_score_averages}
+                    previousSubScores={dashboardData.previous_sub_score_averages}
+                    subScoreDeltas={dashboardData.sub_score_deltas}
+                    variant="auto"
                   />
                   <div className="mt-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                     {[

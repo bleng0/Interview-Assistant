@@ -12,16 +12,22 @@ interface ScoreRadarChartProps extends Omit<EvaluationWebChartProps, "scores"> {
 export const ScoreRadarChart: React.FC<ScoreRadarChartProps> = ({
   scores,
   subScores,
-  variant = "verbal",
+  previousSubScores,
+  subScoreDeltas,
+  variant = "auto",
   title,
+  subtitle,
   compact = false,
 }) => {
   return (
     <EvaluationWebChart
       scores={scores}
       subScores={subScores}
+      previousSubScores={previousSubScores}
+      subScoreDeltas={subScoreDeltas}
       variant={variant}
       title={title}
+      subtitle={subtitle}
       compact={compact}
     />
   );

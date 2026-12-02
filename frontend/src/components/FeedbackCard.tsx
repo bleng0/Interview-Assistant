@@ -12,6 +12,7 @@
 
 import React, { useState } from "react";
 import { Question, AudioFeedbackResponse } from "../api/apiClient";
+import EvaluationWebChart from "./EvaluationWebChart";
 import { ScoreBreakdown } from "./ScoreBreakdown";
 import {
   FileText,
@@ -494,6 +495,33 @@ const FeedbackCard: React.FC<FeedbackCardProps> = ({
             </div>
           </div>
         ))}
+      </div>
+
+      {/* 26-Criterion / 8-Spoke Cognitive Evaluation Web */}
+      <div className="mb-8 rounded-3xl border border-stone-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-6 shadow-lg">
+        {feedback.puzzle_metrics && (
+          <div className="flex flex-wrap items-center gap-2 mb-4">
+            <span className="px-3 py-1 rounded-full text-xs font-semibold bg-cyan-500/15 text-cyan-400 border border-cyan-500/30">
+              Moves: {String((feedback.puzzle_metrics as Record<string, unknown>).moves_taken ?? 0)}
+            </span>
+            <span className="px-3 py-1 rounded-full text-xs font-semibold bg-sky-500/15 text-sky-400 border border-sky-500/30">
+              Optimal Par: {String((feedback.puzzle_metrics as Record<string, unknown>).optimal_moves ?? 1)}
+            </span>
+            <span className="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+              Rule Accuracy: {Math.round(Number(feedback.scores.sub_scores?.rule_accuracy ?? 100))}%
+            </span>
+          </div>
+        )}
+        <EvaluationWebChart
+          variant={feedback.puzzle_metrics ? "aptitude" : "verbal"}
+          scores={feedback.scores as unknown as Record<string, number>}
+          subScores={feedback.scores.sub_scores}
+          title={
+            feedback.puzzle_metrics
+              ? "Cognitive Aptitude Breakdown (8 Spokes)"
+              : "22-Criterion Verbal & Visual Evaluation Web"
+          }
+        />
       </div>
 
       {/* STAR Method Analysis (Full Width) */}
